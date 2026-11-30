@@ -5,6 +5,7 @@
 //! camelCase fields. Reads and composite tools are `Exec::Custom` and are
 //! implemented in the group modules.
 
+mod apple_ads;
 mod audit;
 mod connections;
 mod impact;
@@ -13,6 +14,7 @@ mod jobs;
 mod keywords;
 mod optimizer;
 mod pricing;
+mod product_pages;
 mod projects;
 mod read;
 mod reviews;
@@ -167,11 +169,13 @@ impl Registry {
             impact::tools(),
             overview::tools(),
             search_terms::tools(),
+            apple_ads::tools(),
             audit::tools(),
             projects::tools(),
             keywords::tools(),
             optimizer::tools(),
             pricing::tools(),
+            product_pages::tools(),
             reviews::tools(),
             screenshots::tools(),
             connections::tools(),
@@ -265,6 +269,9 @@ async fn run_custom(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, 
     if let Some(r) = search_terms::run(bridge, name, args).await {
         return r;
     }
+    if let Some(r) = apple_ads::run(bridge, name, args).await {
+        return r;
+    }
     if let Some(r) = audit::run(bridge, name, args).await {
         return r;
     }
@@ -278,6 +285,9 @@ async fn run_custom(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, 
         return r;
     }
     if let Some(r) = pricing::run(bridge, name, args).await {
+        return r;
+    }
+    if let Some(r) = product_pages::run(bridge, name, args).await {
         return r;
     }
     if let Some(r) = reviews::run(bridge, name, args).await {

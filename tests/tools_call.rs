@@ -48,6 +48,7 @@ fn sample(schema: &Value) -> Value {
         }
         Some("array") => json!([sample(&schema["items"])]),
         Some("integer") => schema["minimum"].clone(),
+        Some("number") => json!(schema["minimum"].as_f64().unwrap_or(1.0).max(1.0)),
         Some("boolean") => json!(true),
         _ => match schema["pattern"].as_str() {
             Some(p) if p.contains("A-Za-z]{2}$") => json!("us"),
@@ -76,8 +77,65 @@ async fn every_tool_runs_with_minimal_valid_args() {
         if t.name == "import_file" {
             continue; // reads a real file in preview mode; covered below
         }
+        // A page that does not exist (and a new page without a name) is refused locally.
+        if ["get_product_page", "save_product_page"].contains(&t.name) {
+            assert!(is_error, "{}", t.name);
+            assert_eq!(payload["error"]["code"], "invalid_input");
+            continue;
+        }
         assert!(!is_error, "{} failed with {payload} (args {args})", t.name);
     }
+}
+
+#[tokio::test]
+async fn product_page_tools_merge_saves_and_upload_only_with_approval() {
+    let view = json!({
+        "status": "ok", "primaryLocale": "en-US", "hasLiveVersion": true, "limit": 70,
+        "eligible": {"en-US": ["white noise", "rain"]},
+        "pages": [{"page": {"id": "pp_1", "name": "Sleep", "ascId": "9", "deepLink": "app://x", "promo": {"en-US": "Hi"}, "keywords": {"en-US": ["rain"]}, "screenshotSlots": []},
+                   "remote": {"state": "PREPARE_FOR_SUBMISSION", "live": false, "inReview": false, "locales": [{"locale": "en-US"}]}, "changes": 1}]
+    });
+    let app = FakeApp::start(move |m, p| match m {
+        "get_product_pages" => Reply::Ok(view.clone()),
+        "get_product_page_searches" => Reply::Ok(json!({"market": "us", "searches": [{"phrase": "rain sounds", "matched": ["rain"], "rank": 3, "volume": 40}], "keywords": p["keywords"]})),
+        _ => default_reply(m, p),
+    })
+    .await;
+    let server = app.server();
+    let (is_error, v) = call_tool(&server, "get_product_pages", json!({"projectId": "1"})).await;
+    assert!(!is_error, "{v}");
+    assert_eq!(v["pages"][0]["onAppStoreConnect"], true);
+    assert_eq!(v["eligibleKeywords"]["en-US"]["keywords"][0], "white noise");
+    assert!(app.actions().is_empty(), "reading never dispatches");
+
+    let (is_error, v) = call_tool(&server, "get_product_page", json!({"projectId": "1", "pageId": "pp_1"})).await;
+    assert!(!is_error, "{v}");
+    assert_eq!(v["matchingSearches"][0]["phrase"], "rain sounds");
+
+    // Only the passed fields change; the rest of the page is kept.
+    let (is_error, v) = call_tool(&server, "save_product_page", json!({"projectId": "1", "pageId": "pp_1", "name": "Sleep sounds", "deepLink": null})).await;
+    assert!(!is_error, "{v}");
+    assert_eq!(
+        app.actions()[0],
+        json!({"type": "productPages.save", "projectId": "1", "page": {"id": "pp_1", "name": "Sleep sounds", "promo": {"en-US": "Hi"}, "keywords": {"en-US": ["rain"]}, "screenshotSlots": []}})
+    );
+
+    // An upload needs the owner's approval; a preview does not.
+    let (is_error, _) = call_tool(&server, "publish_product_pages", json!({"projectId": "1"})).await;
+    assert!(is_error);
+    assert_eq!(app.actions().len(), 1, "no upload without ownerApproved");
+    let (is_error, v) = call_tool(&server, "publish_product_pages", json!({"projectId": "1", "dryRun": true})).await;
+    assert!(!is_error, "{v}");
+    assert_eq!(app.actions()[1], json!({"type": "productPages.publish", "projectId": "1", "dryRun": true}));
+    let (is_error, v) = call_tool(&server, "publish_product_pages", json!({"projectId": "1", "ownerApproved": true, "approval": "Owner: upload them"})).await;
+    assert!(!is_error, "{v}");
+    assert_eq!(app.actions()[2], json!({"type": "productPages.publish", "projectId": "1", "dryRun": false, "approval": "Owner: upload them"}));
+
+    let (is_error, _) = call_tool(&server, "delete_product_page", json!({"projectId": "1", "pageId": "pp_1", "ownerApproved": false, "approval": "no"})).await;
+    assert!(is_error);
+    let (is_error, v) = call_tool(&server, "delete_product_page", json!({"projectId": "1", "pageId": "pp_1", "ownerApproved": true, "approval": "Owner: delete it"})).await;
+    assert!(!is_error, "{v}");
+    assert_eq!(app.actions()[3], json!({"type": "productPages.delete", "projectId": "1", "pageId": "pp_1", "approval": "Owner: delete it"}));
 }
 
 #[tokio::test]
@@ -886,6 +944,24 @@ async fn run_audit_and_dismiss_dispatch_audit_actions() {
 }
 
 #[tokio::test]
+async fn add_audit_competitor_dispatches_add_and_remove() {
+    let app = FakeApp::start(default_reply).await;
+    let (is_error, payload) = call_tool(
+        &app.server(),
+        "add_audit_competitor",
+        json!({"projectId": "4", "appId": "42", "name": "Calm", "ratingCount": 1000}),
+    )
+    .await;
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["action"], "audit.competitorAdd");
+    let (is_error, payload) = call_tool(&app.server(), "add_audit_competitor", json!({"projectId": "4", "appId": "42", "name": "Calm", "remove": true})).await;
+    assert!(!is_error, "{payload}");
+    let sent = app.actions();
+    assert_eq!(sent[0], json!({"type": "audit.competitorAdd", "projectId": "4", "appId": "42", "name": "Calm", "ratingCount": 1000}));
+    assert_eq!(sent[1], json!({"type": "audit.competitorRemove", "projectId": "4", "appId": "42"}));
+}
+
+#[tokio::test]
 async fn reviews_are_read_and_drafted_but_never_sent() {
     let app = FakeApp::start(|m, p| match m {
         "get_reviews" => Reply::Ok(json!({"projectId": p["projectId"], "query": p["query"], "reviews": []})),
@@ -911,6 +987,49 @@ async fn link_released_app_dispatches_project_link() {
     let (is_error, payload) = call_tool(&app.server(), "link_released_app", json!({"projectId":"7","app":"123","kind":"mine"})).await;
     assert!(!is_error, "{payload}");
     assert_eq!(app.actions()[0], json!({"type":"project.link","id":"7","appIdOrUrl":"123","kind":"mine"}));
+}
+
+#[tokio::test]
+async fn ads_tools_read_freely_and_create_only_a_confirmed_paused_campaign() {
+    let app = FakeApp::start(|m, p| match m {
+        "get_apple_ads" => Reply::Ok(json!({
+            "projectId": p["projectId"], "state": "ready", "lastCreate": {"campaignId": "55"},
+            "countries": [
+                {"country": "us", "tier": 1, "availability": "available", "keywords": []},
+                {"country": "kh", "tier": 4, "availability": "available", "keywords": []}
+            ]
+        })),
+        _ => default_reply(m, p),
+    })
+    .await;
+    let server = app.server();
+    let (is_error, v) = call_tool(&server, "get_ads_plan", json!({"projectId": "1"})).await;
+    assert!(!is_error, "{v}");
+    assert_eq!(v["countriesOmitted"], 1);
+    assert!(app.actions().is_empty(), "reading never dispatches");
+
+    let args = json!({
+        "projectId": "1", "accountId": "777", "country": "de", "name": "Habit - DE", "currency": "EUR",
+        "bid": 0.5, "dailyBudget": 5, "keywords": ["habit tracker"], "approval": "Owner: create it",
+    });
+    let mut denied = args.clone();
+    denied["ownerApproved"] = json!(false);
+    let (is_error, _) = call_tool(&server, "create_ads_campaign", denied).await;
+    assert!(is_error);
+    assert!(app.actions().is_empty(), "no create without ownerApproved");
+    let mut ok = args;
+    ok["ownerApproved"] = json!(true);
+    let (is_error, v) = call_tool(&server, "create_ads_campaign", ok).await;
+    assert!(!is_error, "{v}");
+    assert_eq!(
+        app.actions()[0],
+        json!({"type": "ads.campaign.create", "projectId": "1", "approval": "Owner: create it",
+               "draft": {"accountId": "777", "country": "de", "name": "Habit - DE", "currency": "EUR",
+                         "bid": 0.5, "dailyBudget": 5, "matchType": "exact", "searchMatch": false,
+                         "keywords": ["habit tracker"]}})
+    );
+    assert_eq!(v["lastCreate"]["campaignId"], "55");
+    assert!(registry().get("start_ads_campaign").is_none() && registry().get("enable_ads_campaign").is_none());
 }
 
 #[tokio::test]

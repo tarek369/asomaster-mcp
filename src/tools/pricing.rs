@@ -25,7 +25,7 @@ const PUBLISH: Annotations = Annotations {
     open_world: true,
 };
 
-const METHODS: &[&str] = &["tiers", "purchasing_power", "income", "blended", "equal"];
+const METHODS: &[&str] = &["tiers", "purchasing_power", "income", "blended", "big_mac", "streaming", "equal"];
 
 fn price(desc: &str) -> Value {
     json!({ "type": ["number", "null"], "description": desc, "exclusiveMinimum": 0 })
@@ -65,7 +65,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "plan_pricing",
             "Edit the pricing plan",
-            "Change the saved pricing plan (nothing is written to the store): select products, pick a method (tiers = five income tiers, purchasing_power = GNI PPP, income = GNI Atlas, blended = both, equal = the store's own conversion), floor / ceiling as percent of the base price (floor 5-100, ceiling 100-300), prefer local price endings, a product's base price, one country's own price (override) or reset all overrides of a product, the start date (YYYY-MM-DD, empty = earliest; App Store only), whether existing subscribers keep their price (default true) and whether in-app purchases change at once. Returns the updated get_pricing summary.",
+            "Change the saved pricing plan (nothing is written to the store): select products, pick a method (tiers = five income tiers, purchasing_power = GNI PPP, income = GNI Atlas, blended = both, big_mac = Big Mac index (income where a country has none), streaming = music-streaming price index (income where none), equal = the store's own conversion), floor / ceiling as percent of the base price (floor 5-100, ceiling 100-300), prefer local price endings, a product's base price, one country's own price (override) or reset all overrides of a product, the start date (YYYY-MM-DD, empty = earliest; App Store only), whether existing subscribers keep their price (default true) and whether in-app purchases change at once. Returns the updated get_pricing summary.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),

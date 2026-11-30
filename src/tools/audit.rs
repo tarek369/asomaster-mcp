@@ -61,6 +61,27 @@ pub fn tools() -> Vec<Tool> {
             ),
             SET,
         ),
+        Tool::custom(
+            "add_audit_competitor",
+            "Add or remove a hand-picked audit competitor",
+            "Add an app to the audit's competitor table by hand (it is listed with how many checked phrases it outranks this app on, even when it is outside every top 10, and goes into the AI's evidence), or take it off again with remove. Find the app with search_store and pass its id and name (name may be left out only for an app get_audit already lists).",
+            s::object(
+                vec![
+                    ("projectId", s::project_id()),
+                    ("appId", s::text("Store app id of the competitor (search_store result id).", 1, 200)),
+                    ("name", s::text("The app's name (from search_store).", 1, 200)),
+                    ("subtitle", s::text("The app's subtitle (optional).", 1, 200)),
+                    ("developer", s::text("Developer name (optional).", 1, 200)),
+                    ("iconUrl", s::text("https icon URL (optional).", 1, 2048)),
+                    ("rating", json!({"type": "number", "minimum": 0, "maximum": 5, "description": "Average star rating 0-5 (optional)."})),
+                    ("ratingCount", s::integer("Number of ratings (optional).", 0, 2_000_000_000)),
+                    ("installs", s::integer("Play install bucket lower bound (optional).", 0, 100_000_000_000)),
+                    ("remove", s::boolean("Take a hand-added competitor off the audit (default false).")),
+                ],
+                &["projectId", "appId"],
+            ),
+            SET,
+        ),
     ]
 }
 
@@ -98,6 +119,7 @@ pub async fn run(bridge: &Bridge, name: &str, args: &Value) -> Option<Result<Val
                 .map(|v| shape(v, args.get("country").and_then(Value::as_str))),
         ),
         "dismiss_audit_competitor" => Some(dismiss(bridge, args).await),
+        "add_audit_competitor" => Some(add_competitor(bridge, args).await),
         _ => None,
     }
 }
@@ -107,6 +129,22 @@ async fn dismiss(bridge: &Bridge, args: &Value) -> Result<Value, BridgeError> {
     let ty = if restore { "audit.restore" } else { "audit.dismiss" };
     let action = json!({ "type": ty, "projectId": args["projectId"], "appId": args["appId"] });
     bridge.dispatch(action).await?;
+    Ok(json!({ "ok": true, "action": ty }))
+}
+
+/// `audit.competitorAdd` (fields as given) or, with `remove`, `audit.competitorRemove`.
+async fn add_competitor(bridge: &Bridge, args: &Value) -> Result<Value, BridgeError> {
+    let remove = args.get("remove").and_then(Value::as_bool).unwrap_or(false);
+    let ty = if remove { "audit.competitorRemove" } else { "audit.competitorAdd" };
+    let mut action = Map::new();
+    action.insert("type".into(), json!(ty));
+    let keys: &[&str] = if remove { &["projectId", "appId"] } else { &["projectId", "appId", "name", "subtitle", "developer", "iconUrl", "rating", "ratingCount", "installs"] };
+    for k in keys {
+        if let Some(v) = args.get(*k).filter(|v| !v.is_null()) {
+            action.insert((*k).to_string(), v.clone());
+        }
+    }
+    bridge.dispatch(Value::Object(action)).await?;
     Ok(json!({ "ok": true, "action": ty }))
 }
 
