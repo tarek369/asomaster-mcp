@@ -161,12 +161,35 @@ fn notification() -> Value {
     )
 }
 
+/// One edit of a free text / image box.
+fn box_edit() -> Value {
+    s::object(
+        vec![
+            ("id", s::id("Box to change; omit to add a new box.")),
+            ("remove", s::boolean("Delete the box (needs id).")),
+            ("order", s::enumeration(&["front", "back", "forward", "backward"], "Move the box in the stack (later boxes are drawn on top).")),
+            ("kind", s::enumeration(&["text", "image"], "Text box or image box (default text).")),
+            ("x", s::integer("Left edge, thousandths of the slide width (0-1000).", 0, 1000)),
+            ("y", s::integer("Top edge, thousandths of the slide height (0-1000).", 0, 1000)),
+            ("width", s::integer("Width, thousandths of the slide width (20-1000); x + width stays within 1000.", 20, 1000)),
+            ("height", s::integer("Height, thousandths of the slide height (20-1000); y + height stays within 1000.", 20, 1000)),
+            ("text", s::text("Text of a text box (in the given locale; other locales get their own text).", 0, 200)),
+            ("size", s::integer("Font size, thousandths of the slide's shorter side (10-300; 60 is about a subheading).", 10, 300)),
+            ("color", json!({ "type": ["string", "null"], "pattern": "^#[0-9a-fA-F]{6}$", "description": "Text color (#rrggbb); null = black or white, whichever reads on the slide's background." })),
+            ("weight", s::integer("Font weight: 500 (regular) or 700 (bold).", 500, 700)),
+            ("align", s::enumeration(&["left", "center", "right"], "Text alignment.")),
+            ("image", json!({ "type": ["string", "null"], "description": "Image box: id of a stored image (or put a file in with screenshots_add_image, slot box)." })),
+        ],
+        &[],
+    )
+}
+
 pub fn tools() -> Vec<Tool> {
     vec![
         Tool::action(
             "screenshots_edit_slide",
             "Edit a screenshot slide",
-            "Change one slide of the screenshot design (or add a slide at the end when slideId is omitted): heading (*word* highlights; at most 34 characters, 40 for scripts without case), subheading, plain (show the image as it is), `template` (a template id from get_screenshots: sets the layout and its defaults, e.g. before_after, trio, review, checklist, fold, panorama; the panorama also continues on the next slide) or `layout` (the raw layout: the five classic ones centered, bleed, zoomed, duo, tilted plus the template layouts), the template texts (bullets: 3-4 checklist items; quote: review text, author, stars; chips: 2-6 short labels, or the before / after labels; badge: a ribbon line; detail: the part of the screen a magnifier or pulled-out card shows), per-slide style (background / gradient / background picture / text color / text size), device position (and turn of the devices behind the first) and a notification card; style, device, notification, quote and detail change only the fields given. Texts go to `locale` (default the main locale); other locales get their own translation, which you write yourself (the AI translate job covers headings, subheadings and notification texts only). A template a device is not drawn for falls back to the centred layout; get_screenshots checks say so. Second and third screens and background pictures go in with screenshots_add_image (slot). Read get_screenshots for slide ids, then render with screenshots_render.",
+            "Change one slide of the screenshot design (or add a slide at the end when slideId is omitted): heading (*word* highlights; at most 34 characters, 40 for scripts without case), subheading, plain (show the image as it is), `template` (a template id from get_screenshots: sets the layout and its defaults, e.g. before_after, trio, review, checklist, fold, panorama; the panorama also continues on the next slide) or `layout` (the raw layout: the five classic ones centered, bleed, zoomed, duo, tilted plus the template layouts), the template texts (bullets: 3-4 checklist items; quote: review text, author, stars; chips: 2-6 short labels, or the before / after labels; badge: a ribbon line; detail: the part of the screen a magnifier or pulled-out card shows), per-slide style (background / gradient / background picture / text color / text size), device position (and turn of the devices behind the first) and a notification card; style, device, notification, quote and detail change only the fields given. Texts go to `locale` (default the main locale); other locales get their own translation, which you write yourself (the AI translate job covers headings, subheadings and notification texts only). A template a device is not drawn for falls back to the centred layout; get_screenshots checks say so. Second and third screens and background pictures go in with screenshots_add_image (slot). `boxes` adds free text and image boxes on top of the template (positions and sizes in thousandths of the slide, so they fit every device; an image box gets its picture with screenshots_add_image slot box). Box texts in other locales are written by you per locale (the AI translate job does not cover them). A new slide joins a device's own list with `list` (see screenshots_device_slides). Read get_screenshots for slide ids, then render with screenshots_render.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -186,11 +209,31 @@ pub fn tools() -> Vec<Tool> {
                     ("device", layer()),
                     ("notification", notification()),
                     ("clearNotification", s::boolean("Remove the notification card.")),
+                    ("boxes", s::array(box_edit(), "Free text / image boxes on top of the template, one edit per entry (add, change, remove, reorder). Up to 12 per slide.", 1, 12)),
+                    ("list", s::enumeration(DEVICES, "Add the new slide to this device's own slide list (see screenshots_device_slides) instead of the main list.")),
                 ],
                 &["projectId"],
             ),
             SET,
             "screenshots.slide.set",
+            &[],
+            false,
+        ),
+        Tool::action(
+            "screenshots_device_slides",
+            "Give a device its own slides",
+            "By default every device shows the same slides as the main device (iPhone 6.9″, Play phone). `own: true` gives `device` (e.g. ipad, tablet) a slide list of its own: a copy of the main list, with its headings and translations, that is edited separately from then on (read it under design.deviceSlides in get_screenshots; change its slides with screenshots_edit_slide by their ids, add one with `list`). `own: false` sends the device back to the main slides and drops its own list. `order` keeps only the listed slide ids of that list (the device's own list, or the main list when `device` is left out or is the main device) in that order; the rest are removed. Rendering, export and upload use each device's own list, and translations cover every list.",
+            s::object(
+                vec![
+                    ("projectId", s::project_id()),
+                    ("device", s::enumeration(DEVICES, "Device whose list to change (omit for the main list).")),
+                    ("own", s::boolean("true: its own slides (copied from the main list once); false: back to the main slides.")),
+                    ("order", s::array(s::id("Slide id."), "Slides to keep, in order (the others are removed).", 0, 10)),
+                ],
+                &["projectId"],
+            ),
+            SET,
+            "screenshots.slides.arrange",
             &[],
             false,
         ),
@@ -250,7 +293,8 @@ pub fn tools() -> Vec<Tool> {
                     ("slideId", s::id("Slide to put it on.")),
                     ("device", s::enumeration(DEVICES, "Device the image is for.")),
                     ("locale", s::locale("Only for this locale (default: main, shared).")),
-                    ("slot", s::enumeration(&["screen", "second", "third", "background"], "Which image (default screen).")),
+                    ("slot", s::enumeration(&["screen", "second", "third", "background", "box"], "Which image (default screen); box: the picture of an image box (boxId; the device and locale are ignored).")),
+                    ("boxId", s::id("With slot box: the image box of the slide (add it with screenshots_edit_slide, kind image).")),
                 ],
                 &["projectId", "path", "slideId", "device"],
             ),
@@ -350,7 +394,8 @@ mod tests {
         let edit = t.iter().find(|t| t.name == "screenshots_edit_slide").unwrap();
         assert_eq!(edit.input_schema["properties"]["layout"]["enum"], json!(LAYOUTS));
         assert_eq!(edit.input_schema["properties"]["template"]["enum"], json!(TEMPLATES));
-        assert_eq!(t.len(), 7);
+        assert_eq!(t.len(), 8);
+        assert!(edit.input_schema["properties"]["boxes"]["items"]["properties"]["order"].is_object(), "box edits");
         assert!(upload.input_schema["properties"]["locales"].is_object(), "main-language uploads");
         let theme = t.iter().find(|t| t.name == "screenshots_set_theme").unwrap();
         assert_eq!(theme.input_schema["properties"]["landscape"]["items"]["enum"], json!(ROTATING));

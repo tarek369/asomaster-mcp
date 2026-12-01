@@ -27,7 +27,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "get_project_board",
             "Project keyword board",
-            "Keyword x market grid for one project, summarised per market: for each keyword its id, label, row summary and, per shown market, rank / previous rank, ESTIMATED volume & difficulty (estVol/estDiff), REAL popularity (pop, only when a provider is connected), verdict and opportunity. Also the top competitors. With more than 4 tracked markets only the main market is shown unless you pass markets. Hidden keywords are excluded unless section is hidden/all.",
+            "Keyword x market grid for one project, summarised per market: for each keyword its id, label, row summary and, per shown market, rank / previous rank, ESTIMATED volume & difficulty (estVol/estDiff), REAL popularity (pop, only when a provider is connected), verdict and opportunity. Also the top competitors and, for an own app, listingCoverage: keywords the listing text (read from the store or published) started or stopped covering in the last two weeks, worked out from the text without AI; their section is never changed. With more than 4 tracked markets only the main market is shown unless you pass markets. Hidden keywords are excluded unless section is hidden/all.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -43,7 +43,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "get_term_detail",
             "Keyword detail in one market",
-            "Everything about one keyword in one market: the current cell (rank, estimates, real popularity, verdict), rank/estimate history by day, and the apps currently ranking for it (position, rating count, installs, whether the phrase matches their title/subtitle).",
+            "Everything about one keyword in one market: the current cell (rank, estimates, real popularity, verdict), the search behind it (search: the exact local phrase sent to the store, result count, unsure when a rank jump could not be confirmed by a second search), rank/estimate history by day (unsure: true marks such a day), and the apps currently ranking for it (position, rating count, installs, whether the phrase matches their title/subtitle).",
             s::object(
                 vec![
                     ("projectId", s::project_id()),

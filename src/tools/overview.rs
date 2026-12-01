@@ -16,14 +16,14 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "get_dashboard",
             "Dashboard: every app at a glance",
-            "Every tracked app of both stores with its search measures today over all tracked markets together: visibility (0-100, the demand-weighted share of search attention on the audit's rank curve; whole points from 1 up, one decimal below, at least 0.1 when any tracked search shows the app and 0 only when none does; null without the scoring bundle or before release), searches (phrase x market) in the top 10 and top 3, average rank of the ranked ones, the latest audit score, and how each moved over 7, 30 and 90 days (null when nothing was checked back then; avgRank negative = better). Each phrase keeps its last checked rank between checks. Own apps with store analytics connected add downloads and conversion (downloads / page views) per period, ending on the last day the store reported, with the change vs the period before (null when the store reported under 80% of those days). trend: weekly points of the last 90 days. Local data.",
+            "Every tracked app of both stores with its search measures today over all tracked markets together: visibility (0-100, the demand-weighted share of search attention on the audit's rank curve; whole points from 1 up, one decimal below, at least 0.1 when any tracked search shows the app and 0 only when none does; null without the scoring bundle or before release), searches (phrase x market) in the top 10 and top 3 (each is one keyword in one market, so a keyword ranking in five markets counts five times; top10Listing / top3Listing say how many of them are listing keywords, the rest are ideas), average rank of the ranked ones, the latest audit score, and how each moved over 7, 30 and 90 days (null when nothing was checked back then; avgRank negative = better). Each phrase keeps its last checked rank between checks. Own apps with store analytics connected add downloads and conversion (downloads / page views) per period, ending on the last day the store reported, with the change vs the period before (null when the store reported under 80% of those days). trend: weekly points of the last 90 days. Local data.",
             s::object(vec![], &[]),
             READ,
         ),
         Tool::custom(
             "get_app_insights",
             "App insights: near the top 10 and biggest moves",
-            "One app: the same measures as get_dashboard now and per market, phrases ranked 11-30 with demand (most worth a push first: demand x closeness to the top 10), and the biggest climbs and falls over the period (by search attention won or lost; change = places, not ranked counts as 251). demand is REAL popularity when demandSource is popularity, else the ESTIMATED volume. Use keywordId + country with get_term_detail. Local data.",
+            "One app: the same measures as get_dashboard now and per market (now.topPairs lists the keyword x market pairs in the top 10, best first, with listing true/false), phrases ranked 11-30 with demand (most worth a push first: demand x closeness to the top 10), and the biggest climbs and falls over the period (by search attention won or lost; change = places, not ranked counts as 251). demand is REAL popularity when demandSource is popularity, else the ESTIMATED volume. Use keywordId + country with get_term_detail. Local data.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -52,6 +52,12 @@ fn thin(trend: &mut Value) {
 pub fn shape_dashboard(mut view: Value) -> Value {
     if let Some(apps) = view.get_mut("apps").and_then(Value::as_array_mut) {
         apps.iter_mut().filter_map(|a| a.get_mut("trend")).for_each(thin);
+        // The pairs behind the top-10 counts stay in get_app_insights; here only the counts.
+        apps.iter_mut()
+            .filter_map(|a| a.get_mut("now").and_then(Value::as_object_mut))
+            .for_each(|now| {
+                now.remove("topPairs");
+            });
     }
     view
 }
@@ -92,5 +98,12 @@ mod tests {
         let i = shape_insights(json!({ "trend": trend(10) }));
         assert_eq!(i["trend"], json!([{ "day": 2 }, { "day": 9 }]));
         assert_eq!(shape_insights(Value::Null), Value::Null);
+    }
+
+    #[test]
+    fn the_dashboard_keeps_the_counts_but_not_the_pairs() {
+        let now = json!({ "top10": 8, "top10Listing": 2, "topPairs": [{ "label": "uxplay" }] });
+        let v = shape_dashboard(json!({ "apps": [{ "now": now }] }));
+        assert_eq!(v["apps"][0]["now"], json!({ "top10": 8, "top10Listing": 2 }));
     }
 }

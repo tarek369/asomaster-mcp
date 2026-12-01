@@ -64,7 +64,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::action(
             "screenshots_translate",
             "Translate screenshot headings",
-            "Adapt the main screenshot headings to the project's other languages (or only `locales`), reusing each language's own search words. Every slide needs a main heading first. Subheadings and notification texts are adapted too. Background job; then read get_screenshots (locales show translated / stale / missing).",
+            "Adapt the main screenshot headings to the project's other languages (or only `locales`), reusing each language's own search words. Every slide needs a main heading first. Subheadings, notification texts and the slide template's texts (checklist items, review quote with its author kept as written, ribbon, chips) are adapted too; with app data older than bundle v18 the template texts are skipped and the job says so. Background job; then read get_screenshots (locales show translated / stale / missing).",
             s::object(
                 vec![
                     ("projectId", s::project_id()),

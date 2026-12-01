@@ -232,6 +232,9 @@ pub fn board(b: &Value, opts: &BoardOpts) -> Value {
     if !arr(&b["untrackedWords"]).is_empty() {
         out["untrackedListingWords"] = b["untrackedWords"].clone();
     }
+    if !b["listingCoverage"].is_null() {
+        out["listingCoverage"] = b["listingCoverage"].clone();
+    }
     if !omitted.is_empty() {
         out["otherMarkets"] = json!(omitted);
         out["otherMarketsNote"] = json!("Pass markets:[...] to see these.");
@@ -251,7 +254,7 @@ pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
         .iter()
         .skip(skip)
         .map(|p| {
-            pick(
+            let mut o = pick(
                 p,
                 &[
                     ("day", "day"),
@@ -259,7 +262,11 @@ pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
                     ("volume", "estVol"),
                     ("difficulty", "estDiff"),
                 ],
-            )
+            );
+            if p["unsure"] == json!(true) {
+                o["unsure"] = json!(true);
+            }
+            o
         })
         .collect();
     let top: Vec<Value> = arr(&t["top"])
@@ -294,6 +301,7 @@ pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
         "label": label,
         "market": pick(&t["market"], &[("country", "country"), ("name", "name"), ("searchLanguage", "language")]),
         "checkedAt": t["checkedAt"],
+        "search": t["search"],
         "now": cell(&t["cell"], label),
         "historyTotal": history.len(),
         "history": hist,
@@ -359,6 +367,35 @@ mod tests {
         b["untrackedWords"] = json!([{"word": "rain", "field": "subtitle", "phrase": "rain sounds"}]);
         let out = board(&b, &BoardOpts::default());
         assert_eq!(out["untrackedListingWords"][0]["phrase"], "rain sounds");
+    }
+
+    #[test]
+    fn term_detail_carries_the_search_and_flags_unconfirmed_days() {
+        let t = json!({
+            "projectId": "1", "keywordId": "k1", "label": "airplay receiver",
+            "market": {"country": "de", "name": "Germany", "searchLanguage": "de"},
+            "checkedAt": "x",
+            "search": {"phrase": "airplay empfänger", "language": "de", "resultCount": 18, "unsure": true, "unsureDays": 1},
+            "cell": {"phrase": "airplay empfänger", "rank": 6, "history": [
+                {"day": "d1", "rank": 23, "volume": null, "difficulty": null, "unsure": false},
+                {"day": "d2", "rank": 6, "volume": null, "difficulty": null, "unsure": true}],
+                "estimate": {}, "verdict": "unchecked", "checked": true, "overridden": false},
+            "top": [], "competitors": [],
+        });
+        let out = term(&t, 30, 10);
+        assert_eq!(out["search"]["phrase"], "airplay empfänger");
+        assert_eq!(out["search"]["resultCount"], 18);
+        assert!(out["history"][0].get("unsure").is_none());
+        assert_eq!(out["history"][1]["unsure"], true);
+    }
+
+    #[test]
+    fn listing_coverage_note_passes_through_when_present() {
+        let mut b = sample();
+        assert!(board(&b, &BoardOpts::default()).get("listingCoverage").is_none());
+        b["listingCoverage"] = json!({"since": "x", "nowCovered": [{"keywordId": "k1", "label": "airplay empfänger", "markets": ["de"], "section": "idea"}], "noLongerCovered": []});
+        let out = board(&b, &BoardOpts::default());
+        assert_eq!(out["listingCoverage"]["nowCovered"][0]["label"], "airplay empfänger");
     }
 
     #[test]
