@@ -17,7 +17,76 @@ const UPLOAD_CALL_TIMEOUT: Duration = Duration::from_secs(150);
 const UPLOAD: Annotations = Annotations { read_only: false, destructive: true, idempotent: false, open_world: true };
 
 const DEVICES: &[&str] = &["iphone", "iphone_63", "iphone_65", "iphone_duo", "ipad", "ipad_129", "ipad_11", "mac", "watch", "header", "search_result", "phone", "tablet", "feature"];
-const LAYOUTS: &[&str] = &["centered", "bleed", "zoomed", "duo", "tilted"];
+const LAYOUTS: &[&str] = &[
+    "centered",
+    "bleed",
+    "zoomed",
+    "duo",
+    "tilted",
+    "large",
+    "screen_only",
+    "heading_below",
+    "heading_beside",
+    "tilted_duo",
+    "trio",
+    "before_after",
+    "fold",
+    "phone_watch",
+    "watch_only",
+    "zoom_detail",
+    "detail_card",
+    "picture",
+    "panorama_start",
+    "panorama_end",
+    "review",
+    "checklist",
+    "badge",
+    "chips",
+    "art_heading_phone",
+    "art_centered_heading",
+    "art_three_phones",
+    "art_icon_heading",
+    "art_name_two_screens",
+    "art_large_heading",
+    "art_screen_heading",
+    "art_heading_landscape",
+];
+/// Template library ids (`get_screenshots` lists them with their devices and slots).
+const TEMPLATES: &[&str] = &[
+    "centered",
+    "bleed",
+    "large",
+    "zoomed",
+    "tilted",
+    "screen_only",
+    "heading_below",
+    "heading_beside",
+    "zoom_detail",
+    "detail_card",
+    "duo",
+    "tilted_duo",
+    "trio",
+    "before_after",
+    "fold",
+    "phone_watch",
+    "watch_only",
+    "panorama",
+    "review",
+    "checklist",
+    "badge",
+    "chips",
+    "picture",
+    "art_heading_phone",
+    "art_centered_heading",
+    "art_three_phones",
+    "art_icon_heading",
+    "art_name_two_screens",
+    "art_large_heading",
+    "art_screen_heading",
+    "art_heading_landscape",
+    "picture_only",
+];
+const STYLE_THEMES: &[&str] = &["midnight", "daylight", "ocean", "citrus", "orchid", "forest", "paper", "candy"];
 /// Devices the stores also take in landscape.
 const ROTATING: &[&str] = &["iphone", "iphone_63", "iphone_65", "iphone_duo", "ipad", "ipad_129", "ipad_11", "phone", "tablet"];
 
@@ -32,8 +101,34 @@ fn style() -> Value {
             ("backgroundEnd", color("With background: second gradient color.")),
             ("backgroundAngle", s::integer("Gradient angle in degrees (180 = top to bottom).", 0, 359)),
             ("textColor", color("Heading color; omit for the theme's color (black/white when that is hard to read).")),
+            ("accent", color("Color of the highlighted *words* in the heading; omit for the theme's.")),
             ("textSize", s::integer("Heading size, percent of the default.", 60, 150)),
             ("layout", s::enumeration(LAYOUTS, "Device layout of this slide.")),
+            ("backgroundImage", json!({ "type": ["string", "null"], "description": "Image id of a background picture (add it with screenshots_add_image slot background); null removes it." })),
+            ("backgroundDim", s::integer("Darkening over a background picture, percent (default 35).", 0, 80)),
+        ],
+        &[],
+    )
+}
+
+fn quote() -> Value {
+    s::object(
+        vec![
+            ("text", s::text("The quote (in the given locale).", 0, 160)),
+            ("author", s::text("Who said it (in the given locale).", 0, 60)),
+            ("stars", s::integer("Star rating shown on the card.", 1, 5)),
+        ],
+        &[],
+    )
+}
+
+fn detail() -> Value {
+    s::object(
+        vec![
+            ("x", s::integer("Left edge of the part shown, percent of the image width.", 0, 90)),
+            ("y", s::integer("Top edge, percent of the image height.", 0, 90)),
+            ("width", s::integer("Width, percent of the image width (at least 10).", 10, 100)),
+            ("height", s::integer("Height, percent of the image height (at least 10).", 10, 100)),
         ],
         &[],
     )
@@ -46,6 +141,7 @@ fn layer() -> Value {
             ("y", s::integer("Move down (percent of the height; negative = up).", -50, 50)),
             ("scale", s::integer("Device size, percent of the layout's.", 50, 200)),
             ("rotation", s::integer("Extra turn in degrees, clockwise.", -45, 45)),
+            ("backRotation", s::integer("Extra turn of the devices behind the first one (two- and three-device layouts), degrees.", -45, 45)),
         ],
         &[],
     )
@@ -70,7 +166,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::action(
             "screenshots_edit_slide",
             "Edit a screenshot slide",
-            "Change one slide of the screenshot design (or add a slide at the end when slideId is omitted): heading (*word* highlights; at most 34 characters, 40 for scripts without case), subheading, plain (show the image as it is), layout (centered, bleed, zoomed, duo, tilted), per-slide style (background / gradient / text color / text size), device position and a notification card; style, device and notification change only the fields given. Texts go to `locale` (default the main locale); other locales get their own translation. Read get_screenshots for slide ids, then render with screenshots_render.",
+            "Change one slide of the screenshot design (or add a slide at the end when slideId is omitted): heading (*word* highlights; at most 34 characters, 40 for scripts without case), subheading, plain (show the image as it is), `template` (a template id from get_screenshots: sets the layout and its defaults, e.g. before_after, trio, review, checklist, fold, panorama; the panorama also continues on the next slide) or `layout` (the raw layout: the five classic ones centered, bleed, zoomed, duo, tilted plus the template layouts), the template texts (bullets: 3-4 checklist items; quote: review text, author, stars; chips: 2-6 short labels, or the before / after labels; badge: a ribbon line; detail: the part of the screen a magnifier or pulled-out card shows), per-slide style (background / gradient / background picture / text color / text size), device position (and turn of the devices behind the first) and a notification card; style, device, notification, quote and detail change only the fields given. Texts go to `locale` (default the main locale); other locales get their own translation, which you write yourself (the AI translate job covers headings, subheadings and notification texts only). A template a device is not drawn for falls back to the centred layout; get_screenshots checks say so. Second and third screens and background pictures go in with screenshots_add_image (slot). Read get_screenshots for slide ids, then render with screenshots_render.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -79,7 +175,13 @@ pub fn tools() -> Vec<Tool> {
                     ("heading", s::text("Heading.", 0, 200)),
                     ("subheading", s::text("Smaller line under the heading.", 0, 200)),
                     ("plain", s::boolean("Show the image as it is: no heading, background or frame.")),
+                    ("template", s::enumeration(TEMPLATES, "Template to apply to this slide (see get_screenshots templates for the devices and slots each needs).")),
                     ("layout", s::enumeration(LAYOUTS, "Device layout of this slide.")),
+                    ("bullets", s::array(s::text("One benefit.", 1, 60), "Checklist items (checklist layout), 3-4 short lines, in the given locale.", 0, 4)),
+                    ("quote", quote()),
+                    ("chips", s::array(s::text("One label.", 1, 24), "Chip labels (chips layout; the two before / after labels), in the given locale.", 0, 6)),
+                    ("badge", s::text("Ribbon line of the badge layout (an award or achievement you really have), in the given locale.", 0, 40)),
+                    ("detail", detail()),
                     ("style", style()),
                     ("device", layer()),
                     ("notification", notification()),
@@ -95,7 +197,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::action(
             "screenshots_set_theme",
             "Set the screenshot theme",
-            "Change the look shared by every slide (any subset): background, backgroundEnd (null = solid), backgroundAngle, textColor, accent (highlighted words), font (inter, poppins, playfair, nunito, barlow), caps, position (top, bottom), frame (none, dark, light), layout, textSize; and/or the devices to render in store order; and/or `landscape`, the devices drawn in landscape (iPhone 2868×1320, iPhone 6.3″ 2622×1206, iPhone 6.5″ 2778×1284, iPhone Duo 2853×2007, iPad 13″ 2752×2064, iPad 12.9″ 2732×2048, iPad 11″ 2388×1668, Play phone 1920×1080, Play 10″ tablet 2560×1600; [] = all portrait; Mac, Watch, the feature graphic and the iOS 27 header (3840×1646) and search result (3840×2560) images have one shape; on the App Store the Duo, header and search result upload through App Store Connect's asset library and Apple reviews them with the version). Then render with screenshots_render.",
+            "Change the look shared by every slide (any subset): background, backgroundEnd (null = solid), backgroundAngle, textColor, accent (highlighted words), font (inter, poppins, playfair, nunito, barlow), caps, position (top, bottom), frame (none, dark, light), layout, textSize; or one of eight ready-made looks with `styleTheme` (midnight, daylight, ocean, citrus, orchid, forest, paper, candy: palette, font and frame in one go, applied before `theme`; it also clears slides' own colors); and/or `template` to apply a layout template to every slide (see screenshots_edit_slide); and/or the devices to render in store order; and/or `landscape`, the devices drawn in landscape (iPhone 2868×1320, iPhone 6.3″ 2622×1206, iPhone 6.5″ 2778×1284, iPhone Duo 2853×2007, iPad 13″ 2752×2064, iPad 12.9″ 2732×2048, iPad 11″ 2388×1668, Play phone 1920×1080, Play 10″ tablet 2560×1600; [] = all portrait; Mac, Watch, the feature graphic and the iOS 27 header (3840×1646) and search result (3840×2560) images have one shape; on the App Store the Duo, header and search result upload through App Store Connect's asset library and Apple reviews them with the version). Then render with screenshots_render.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -118,6 +220,8 @@ pub fn tools() -> Vec<Tool> {
                             &[],
                         ),
                     ),
+                    ("styleTheme", s::enumeration(STYLE_THEMES, "Ready-made look.")),
+                    ("template", s::enumeration(TEMPLATES, "Template applied to every slide.")),
                     ("devices", s::array(s::enumeration(DEVICES, "Device."), "Devices to render.", 1, DEVICES.len() as u64)),
                     ("landscape", s::array(s::enumeration(ROTATING, "Device."), "Devices drawn in landscape (the rest portrait).", 0, ROTATING.len() as u64)),
                 ],
@@ -138,7 +242,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::action(
             "screenshots_add_image",
             "Add a screenshot image",
-            "Put a PNG or JPEG from the user's Downloads, Desktop or Documents folder on a slide for one device (and locale; default main, which every locale shares). Use the raw app screenshot taken on that device, not a finished store image.",
+            "Put a PNG or JPEG from the user's Downloads, Desktop or Documents folder on a slide for one device (and locale; default main, which every locale shares). Use the raw app screenshot taken on that device, not a finished store image. `slot` says which image: screen (default), second or third (the other devices of the trio, pair, before / after and store-art layouts, the watch of phone_watch and watch_only), or background (a picture behind the slide; shared by every locale).",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -146,6 +250,7 @@ pub fn tools() -> Vec<Tool> {
                     ("slideId", s::id("Slide to put it on.")),
                     ("device", s::enumeration(DEVICES, "Device the image is for.")),
                     ("locale", s::locale("Only for this locale (default: main, shared).")),
+                    ("slot", s::enumeration(&["screen", "second", "third", "background"], "Which image (default screen).")),
                 ],
                 &["projectId", "path", "slideId", "device"],
             ),
@@ -244,9 +349,28 @@ mod tests {
         assert_eq!(upload.input_schema["required"], json!(["projectId", "ownerApproved", "approval"]));
         let edit = t.iter().find(|t| t.name == "screenshots_edit_slide").unwrap();
         assert_eq!(edit.input_schema["properties"]["layout"]["enum"], json!(LAYOUTS));
+        assert_eq!(edit.input_schema["properties"]["template"]["enum"], json!(TEMPLATES));
         assert_eq!(t.len(), 7);
         assert!(upload.input_schema["properties"]["locales"].is_object(), "main-language uploads");
         let theme = t.iter().find(|t| t.name == "screenshots_set_theme").unwrap();
         assert_eq!(theme.input_schema["properties"]["landscape"]["items"]["enum"], json!(ROTATING));
+        assert_eq!(theme.input_schema["properties"]["styleTheme"]["enum"], json!(STYLE_THEMES));
+    }
+
+    /// The enums above are the library the app ships (generated from the engine by `cargo test -p engine bindings`).
+    #[test]
+    fn template_ids_match_the_library() {
+        // Read at run time: the public copy of this crate (github.com/tarek369/asomaster-mcp) has no apps/ folder.
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../apps/desktop/src/api/screenshot-library.json");
+        let Ok(text) = std::fs::read_to_string(&path) else { return };
+        let lib: Value = serde_json::from_str(&text).unwrap();
+        let ids = |key: &str| lib[key].as_array().unwrap().iter().map(|t| t["id"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+        assert_eq!(ids("templates"), TEMPLATES);
+        assert_eq!(ids("styleThemes"), STYLE_THEMES);
+        let layouts: Vec<String> = lib["templates"].as_array().unwrap().iter().filter(|t| !t["plain"].as_bool().unwrap()).map(|t| t["layout"].as_str().unwrap().to_string()).collect();
+        for l in layouts {
+            assert!(LAYOUTS.contains(&l.as_str()), "{l}");
+        }
+        assert_eq!(LAYOUTS.len(), 32);
     }
 }
