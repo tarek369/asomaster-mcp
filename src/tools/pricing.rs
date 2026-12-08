@@ -78,7 +78,7 @@ pub fn tools() -> Vec<Tool> {
                     ("override", price_patch("Set or clear one product's own price in one country (local currency).", true)),
                     ("resetOverrides", s::id("Clear every override of this product.")),
                     ("startDate", s::text("YYYY-MM-DD, or empty for the earliest date.", 0, 10)),
-                    ("keepExistingPrices", s::boolean("App Store: existing subscribers keep their price (default true); false lets decreases reach them, increases never do. No effect on Google Play.")),
+                    ("keepExistingPrices", s::boolean("Kept for compatibility, no effect: on the App Store a raise never reaches existing subscribers and a decrease always does (Apple preserves only increases).")),
                     ("iapNow", s::boolean("In-app purchases change at once instead of on the start date.")),
                 ],
                 &["projectId"],
