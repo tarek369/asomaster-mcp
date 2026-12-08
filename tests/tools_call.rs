@@ -846,6 +846,46 @@ async fn change_impact_reads_from_the_app_with_the_window_asked_for() {
 }
 
 #[tokio::test]
+async fn actions_list_compactly_and_take_the_owners_choice() {
+    let row = |id: &str, status: &str| {
+        json!({"id": id, "projectId": "4", "appName": "Tidepool", "store": "apple", "rule": "push_top10",
+               "title": "Push 'rain sounds' into the top 10 in United States", "why": "It ranked 11 to 20.",
+               "evidence": [{"label": "Rank now", "value": "#14"}], "impact": 64, "band": "high",
+               "country": "us", "locale": null, "phrase": "rain sounds",
+               "go": {"kind": "keyword", "keywordId": "7", "country": "us", "eventId": null},
+               "status": status, "snoozedUntil": null, "doneAt": null, "doneCheck": null, "metricAtDone": null,
+               "metricNow": {"label": "Rank", "text": "#14", "value": 14.0}, "firing": true,
+               "firstSeen": "2026-12-01", "lastSeen": "2026-12-07"})
+    };
+    let items = json!([row("a1", "open"), row("a2", "done")]);
+    let app = FakeApp::start(move |m, p| match m {
+        "get_actions" => Reply::Ok(json!({"projectId": p.get("projectId").cloned().unwrap_or(Value::Null), "today": "2026-12-07",
+                                          "counts": {"open": 1, "snoozed": 0, "done": 1, "dismissed": 0, "resolved": 0}, "items": items})),
+        _ => default_reply(m, p),
+    })
+    .await;
+    let server = app.server();
+    let (is_error, v) = call_tool(&server, "list_actions", json!({})).await;
+    assert!(!is_error, "{v}");
+    assert_eq!(v["projectId"], Value::Null, "every own app");
+    assert_eq!(v["items"].as_array().unwrap().len(), 1, "open by default");
+    assert_eq!(v["items"][0]["evidence"], json!(["Rank now: #14"]));
+    let (_, v) = call_tool(&server, "list_actions", json!({"projectId": "4", "status": "done"})).await;
+    assert_eq!(v["projectId"], "4");
+    assert_eq!(v["items"][0]["id"], "a2");
+    assert!(app.actions().is_empty(), "reading never dispatches");
+
+    let (is_error, v) = call_tool(&server, "set_action_status", json!({"id": "a1", "status": "snoozed", "snoozeDays": 30})).await;
+    assert!(!is_error, "{v}");
+    assert_eq!(app.actions()[0], json!({"type": "actions.setStatus", "id": "a1", "status": "snoozed", "snoozeDays": 30}));
+    let (is_error, _) = call_tool(&server, "set_action_status", json!({"id": "a1", "status": "resolved"})).await;
+    assert!(is_error, "resolved is the app's to set");
+    let (is_error, _) = call_tool(&server, "set_action_status", json!({"id": "a1", "status": "snoozed", "snoozeDays": 400})).await;
+    assert!(is_error, "snooze 1 to 365 days");
+    assert_eq!(app.actions().len(), 1);
+}
+
+#[tokio::test]
 async fn dashboard_and_app_insights_read_from_the_app_with_a_weekly_trend() {
     let trend: Vec<Value> = (0..91).map(|i| json!({"day": i, "visibility": 40, "top10": 3, "phrases": 9})).collect();
     let app = FakeApp::start(move |m, p| match m {

@@ -12,6 +12,7 @@ mod impact;
 mod overview;
 mod jobs;
 mod keywords;
+mod next_actions;
 mod optimizer;
 mod pricing;
 mod product_pages;
@@ -168,6 +169,7 @@ impl Registry {
             read::tools(),
             impact::tools(),
             overview::tools(),
+            next_actions::tools(),
             search_terms::tools(),
             apple_ads::tools(),
             audit::tools(),
@@ -264,6 +266,9 @@ async fn run_custom(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, 
         return r;
     }
     if let Some(r) = overview::run(bridge, name, args).await {
+        return r;
+    }
+    if let Some(r) = next_actions::run(bridge, name, args).await {
         return r;
     }
     if let Some(r) = search_terms::run(bridge, name, args).await {

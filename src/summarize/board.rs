@@ -2,7 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
-use super::{app, arr, pick, project, round1, truncate};
+use super::{app, arr, pick, project, prune, round1, truncate};
 
 /// Markets shown in full when the caller does not choose.
 const DEFAULT_MAX_MARKETS: usize = 4;
@@ -11,7 +11,10 @@ const MAX_COMPETITORS: usize = 10;
 pub const BOARD_LEGEND: &str = "rank/prev = App Store / Play search position now / at the previous check (absent = not ranked in the checked results). \
 estVol/estDiff = ASOMaster ESTIMATES 0-100 modelled from search results (always present once checked). \
 pop = REAL popularity 0-100 from a connected provider or import (absent when none) - never mix it up with estVol. \
-opp = 0-100 opportunity (demand x ease x rank headroom). verdict = ASOMaster's call for the cell/row.";
+opp = 0-100 opportunity (demand x ease x rank headroom). verdict = ASOMaster's call for the cell/row. \
+brandSearch = the phrase is another app's name (its leader dwarfs the rest and is named after it): mostly navigational, people want that app; estDiffWithoutLeader = difficulty of the next 10 results. \
+listingCover (own apps) = where the listing covers the phrase; words_split = App Store, all its words are in the name/subtitle/keyword field but not as the exact phrase in the name or subtitle. \
+volatility (keyword detail) = 0-100 churn of the top 10 between checks over 14 days (null under 3 checks); from 50 the results move a lot and drop alerts need twice the usual move.";
 
 #[derive(Debug, Clone)]
 pub struct BoardOpts {
@@ -78,6 +81,17 @@ fn cell(c: &Value, label: &str) -> Value {
         o["pop"] = score.clone();
         o["popSource"] = c["popularity"]["source"].clone();
     }
+    pop_floor(c, &mut o);
+    if let Some(b) = c["brandSearch"].as_object() {
+        o["brandSearch"] = json!({
+            "leader": b.get("leaderName"),
+            "leaderRatings": b.get("leaderRatings"),
+            "estDiffWithoutLeader": b.get("difficultyWithoutLeader"),
+        });
+    }
+    if let Some(cover) = c["listingCover"].as_str() {
+        o["listingCover"] = json!(cover);
+    }
     if c["checked"] == json!(false) {
         o["checked"] = json!(false);
     }
@@ -85,6 +99,26 @@ fn cell(c: &Value, label: &str) -> Value {
         o["overridden"] = json!(true);
     }
     o
+}
+
+/// Apple's popularity floor: the state whenever Apple Ads was asked (a
+/// phrase without `pop` may still be known to be below the floor), the
+/// floor, and the capped demand when it drove the verdict instead of estVol.
+fn pop_floor(c: &Value, o: &mut Value) {
+    let state = c["popState"].as_str().unwrap_or("unknown");
+    if state == "unknown" {
+        return;
+    }
+    o["popState"] = json!(state);
+    if !c["popFloor"].is_null() && state != "listed" {
+        o["popFloor"] = c["popFloor"].clone();
+    }
+    if state == "below_floor" && !c["demand"].is_null() && c["demand"] != c["estimate"]["volume"] {
+        o["demand"] = c["demand"].clone();
+    }
+    if state == "below_floor" && c["popLastReported"].is_object() {
+        o["popLastReported"] = c["popLastReported"].clone();
+    }
 }
 
 fn row(r: &Value, markets: &[String]) -> Value {
@@ -245,6 +279,19 @@ pub fn board(b: &Value, opts: &BoardOpts) -> Value {
     out
 }
 
+/// How the shown estVol / estDiff were made (confidence, formula version,
+/// inputs); "not recorded" for estimates stored before this was kept, null
+/// while there is no estimate yet.
+fn estimate_origin(t: &Value) -> Value {
+    let estimate = &t["cell"]["estimate"];
+    let has_estimate = !estimate["volume"].is_null() || !estimate["difficulty"].is_null();
+    match &t["provenance"] {
+        Value::Object(_) => prune(t["provenance"].clone()),
+        _ if has_estimate => json!("not recorded"),
+        _ => Value::Null,
+    }
+}
+
 /// Term detail: current cell, rank / estimate history and the top results.
 pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
     let label = t["label"].as_str().unwrap_or_default();
@@ -302,7 +349,9 @@ pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
         "market": pick(&t["market"], &[("country", "country"), ("name", "name"), ("searchLanguage", "language")]),
         "checkedAt": t["checkedAt"],
         "search": t["search"],
+        "estimateOrigin": estimate_origin(t),
         "now": cell(&t["cell"], label),
+        "volatility": t["volatility"],
         "historyTotal": history.len(),
         "history": hist,
         "topApps": top,
@@ -332,6 +381,21 @@ mod tests {
     }
 
     #[test]
+    fn below_floor_cells_carry_the_state_floor_and_capped_demand() {
+        let below = json!({"phrase":"habit","rank":null,"estimate":{"volume":60,"difficulty":40},"popularity":null,
+            "verdict":"tough","checked":true,"overridden":false,"opportunity":30,
+            "popState":"below_floor","popFloor":45,"demand":44});
+        let o = cell(&below, "habit");
+        assert_eq!((o["popState"].clone(), o["popFloor"].clone(), o["demand"].clone()), (json!("below_floor"), json!(45), json!(44)));
+        assert!(o.get("pop").is_none());
+        let listed = json!({"estimate":{"volume":60},"popularity":{"score":70,"source":"apple_ads"},
+            "popState":"listed","popFloor":45,"demand":70});
+        let o = cell(&listed, "habit");
+        assert_eq!(o["popState"], "listed");
+        assert!(o.get("popFloor").is_none() && o.get("demand").is_none());
+    }
+
+    #[test]
     fn defaults_to_main_market_when_many_and_hides_hidden() {
         let out = board(&sample(), &BoardOpts::default());
         let rows = out["sections"]["listing"].as_array().unwrap();
@@ -339,6 +403,7 @@ mod tests {
         assert_eq!(cells.keys().collect::<Vec<_>>(), vec!["us"]);
         assert_eq!(cells["us"]["pop"], 55);
         assert_eq!(cells["us"]["estVol"], 60);
+        assert!(cells["us"].get("popState").is_none(), "unknown is left out");
         assert!(cells["us"].get("phrase").is_none());
         assert_eq!(rows[0]["summary"]["estVol"], 60.0);
         assert!(out["sections"].get("hidden").is_none());
@@ -387,6 +452,48 @@ mod tests {
         assert_eq!(out["search"]["resultCount"], 18);
         assert!(out["history"][0].get("unsure").is_none());
         assert_eq!(out["history"][1]["unsure"], true);
+        // Checked, but no estimate yet (details pending): nothing to explain.
+        assert!(out["estimateOrigin"].is_null());
+        let mut with_numbers = t.clone();
+        with_numbers["cell"]["estimate"] = json!({"volume": 30, "difficulty": null});
+        assert_eq!(term(&with_numbers, 30, 10)["estimateOrigin"], "not recorded");
+    }
+
+    #[test]
+    fn term_detail_carries_the_estimate_confidence_and_version() {
+        let t = json!({
+            "projectId": "1", "keywordId": "k1", "label": "habit",
+            "market": {"country": "us", "name": "United States", "searchLanguage": "en"},
+            "provenance": {"confidence": "low", "metricsVersion": 1, "bundleVersion": 12, "formula": "12.1",
+                "olderFormula": true, "computedAt": "x", "resultCount": 0, "topConsidered": 0, "withDetails": 0,
+                "autocomplete": "missing", "autocompletePrefix": null, "autocompletePosition": null,
+                "densityPct": 100.0, "densitySource": "native"},
+            "cell": {"phrase": "habit", "history": [], "estimate": {}, "checked": true},
+            "top": [], "competitors": [],
+        });
+        let out = term(&t, 30, 10);
+        assert_eq!(out["estimateOrigin"]["confidence"], "low");
+        assert_eq!(out["estimateOrigin"]["formula"], "12.1");
+        assert_eq!(out["estimateOrigin"]["olderFormula"], true);
+        let unchecked = json!({"cell": {"checked": false, "history": []}, "market": {}, "top": []});
+        assert!(term(&unchecked, 30, 10)["estimateOrigin"].is_null());
+    }
+
+    #[test]
+    fn brand_searches_cover_and_volatility_pass_through() {
+        let t = json!({
+            "label": "spotify", "market": {"country": "us"}, "volatility": 62,
+            "cell": {"phrase": "spotify", "history": [], "estimate": {"volume": 70, "difficulty": 100}, "checked": true,
+                "brandSearch": {"leaderId": "1", "leaderName": "Spotify", "leaderRatings": 30000000, "difficultyWithoutLeader": 64},
+                "listingCover": "words_split"},
+            "top": [],
+        });
+        let out = term(&t, 30, 10);
+        assert_eq!(out["volatility"], 62);
+        assert_eq!(out["now"]["brandSearch"], json!({"leader": "Spotify", "leaderRatings": 30000000, "estDiffWithoutLeader": 64}));
+        assert_eq!(out["now"]["listingCover"], "words_split");
+        let plain = term(&json!({"cell": {"checked": true, "history": []}, "market": {}, "top": []}), 30, 10);
+        assert!(plain["now"].get("brandSearch").is_none() && plain["now"].get("listingCover").is_none());
     }
 
     #[test]

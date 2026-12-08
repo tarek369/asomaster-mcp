@@ -27,7 +27,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "get_project_board",
             "Project keyword board",
-            "Keyword x market grid for one project, summarised per market: for each keyword its id, label, row summary and, per shown market, rank / previous rank, ESTIMATED volume & difficulty (estVol/estDiff), REAL popularity (pop, only when a provider is connected), verdict and opportunity. Also the top competitors and, for an own app, listingCoverage: keywords the listing text (read from the store or published) started or stopped covering in the last two weeks, worked out from the text without AI; their section is never changed. With more than 4 tracked markets only the main market is shown unless you pass markets. Hidden keywords are excluded unless section is hidden/all.",
+            "Keyword x market grid for one project, summarised per market: for each keyword its id, label, row summary and, per shown market, rank / previous rank, ESTIMATED volume & difficulty (estVol/estDiff), REAL popularity (pop, only when a provider is connected), verdict and opportunity, brandSearch when the phrase is another app's name (mostly navigational; with the difficulty without that leader) and, for an own app, listingCover (where the listing covers it; words_split = App Store, words not together as the exact phrase). Also the top competitors and, for an own app, listingCoverage: keywords the listing text (read from the store or published) started or stopped covering in the last two weeks, worked out from the text without AI; their section is never changed. With more than 4 tracked markets only the main market is shown unless you pass markets. Hidden keywords are excluded unless section is hidden/all.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -43,7 +43,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "get_term_detail",
             "Keyword detail in one market",
-            "Everything about one keyword in one market: the current cell (rank, estimates, real popularity, verdict), the search behind it (search: the exact local phrase sent to the store, result count, unsure when a rank jump could not be confirmed by a second search), rank/estimate history by day (unsure: true marks such a day), and the apps currently ranking for it (position, rating count, installs, whether the phrase matches their title/subtitle).",
+            "Everything about one keyword in one market: the current cell (rank, estimates, real popularity, verdict), the search behind it (search: the exact local phrase sent to the store, result count, unsure when a rank jump could not be confirmed by a second search), rank/estimate history by day (unsure: true marks such a day), and the apps currently ranking for it (position, rating count, installs, whether the phrase matches their title/subtitle), and volatility: 0-100 churn of the top 10 between checks over 14 days (null under 3 checks; 50+ = the results move a lot, so rank drops matter less).",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -100,7 +100,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "get_optimizer",
             "Optimizer state",
-            "Listing optimizer state for a project: step, current live listing, generated listing options (with reach/difficulty, covered phrases and validation problems), the chosen option, core phrases and per-locale drafts with translation candidates. Descriptions are cut unless full is true.",
+            "Listing optimizer state for a project: step, current live listing, generated listing options (with reach/difficulty, covered phrases and validation problems), the chosen option, core phrases and per-locale drafts with translation candidates, plus listing text checks (currentChecks, each option's and locale's checks, copyChecks: field, level error/warning/suggestion, kind, message: over the limit, unused room, repeated words, singular/plural pairs, wasted keyword-field words, other apps' names, a field without any tracked phrase, description hook and call to action). Descriptions are cut unless full is true.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -156,7 +156,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "get_volume_calibration",
             "Estimate accuracy",
-            "How well the estimated volume tracks real popularity, over every tracked phrase that has both (Apple Ads / Google Ads / imported): pairs, spearman rank correlation (-1..1, null under 10 pairs), meanAbsError on 0-100 and bandAgreement (share in the same low/medium/high band). Use it to judge how far to trust estimates where real popularity is missing.",
+            "How well the estimated volume tracks real popularity, over every tracked phrase that has both (Apple Ads / Google Ads / imported): pairs, spearman rank correlation (-1..1, null under 10 pairs), meanAbsError on 0-100 and bandAgreement (share in the same low/medium/high band), over current scores only. belowFloor = phrases Apple Ads left out (real demand under its floor, so known low), belowFloorLow = how many of them the estimate also puts under the floor. Use it to judge how far to trust estimates where real popularity is missing.",
             s::empty(),
             READ,
         ),

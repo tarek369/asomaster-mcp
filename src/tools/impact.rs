@@ -12,7 +12,7 @@ pub fn tools() -> Vec<Tool> {
     vec![Tool::custom(
         "get_change_impact",
         "Did a change work?",
-        "Before vs after each change of the app: listing text published through ASOMaster, the app's own listing text changing when re-read, a new App Store version (its release day), and markers the owner added (\"new screenshots\"). For each change and market: tracked keywords ranked / in the top 10 / top 3 and their median rank (same keywords in both windows), the biggest risers and fallers, store traffic per day and conversion (downloads / page views; coverage says when the store has not reported every day yet: App Store Connect lags 1-2 days, Google Play posts monthly) and the average rating, with a verdict: improved, worse, no_clear_change, too_early (the after window has not passed), not_enough_data or waiting_for_release (App Store text sent for a version Apple has not released yet; once released, day is the release day, liveDay says so and sentDay keeps the day it was sent). The change day itself is left out; overlaps lists other changes within the window, whose effects mix in. It shows what happened around a change, not proof that the change caused it. All changes come back as one line each; the one picked by eventId (default the newest) in full with every market as one line, or one market in full with market.",
+        "Before vs after each change of the app: listing text published through ASOMaster, the app's own listing text changing when re-read, a new App Store version (its release day), and markers the owner added (\"new screenshots\"). For each change and market: tracked keywords ranked / in the top 10 / top 3 and their median rank (same keywords in both windows), the biggest risers and fallers, searchScore before / after (0-100, as in get_dashboard, each keyword's demand frozen at its value before the change so only rank moves count; shown, not part of the verdict), store traffic per day and conversion (downloads / page views; coverage says when the store has not reported every day yet: App Store Connect lags 1-2 days, Google Play posts monthly) and the average rating, with a verdict: improved, worse, no_clear_change, too_early (the after window has not passed), not_enough_data or waiting_for_release (App Store text sent for a version Apple has not released yet; once released, day is the release day, liveDay says so and sentDay keeps the day it was sent). The change day itself is left out; overlaps lists other changes within the window, whose effects mix in. It shows what happened around a change, not proof that the change caused it. All changes come back as one line each; the one picked by eventId (default the newest) in full with every market as one line, or one market in full with market.",
         s::object(
             vec![
                 ("projectId", s::project_id()),
@@ -95,6 +95,7 @@ fn compact_market(m: &Value) -> Value {
         "top10": [r["before"]["top10"], r["after"]["top10"]],
         "ranked": [r["before"]["ranked"], r["after"]["ranked"]],
         "medianRank": [r["before"]["medianRank"], r["after"]["medianRank"]],
+        "searchScore": [m["searchScore"]["before"], m["searchScore"]["after"]],
         "climbed": r["climbed"],
         "fell": r["fell"],
         "downloadsPerDay": [t["before"]["downloadsPerDay"], t["after"]["downloadsPerDay"]],
@@ -162,6 +163,7 @@ mod tests {
 
     fn market(cc: &str) -> Value {
         json!({"country": cc, "verdict": "improved", "ranks": {"before": {"top10": 1}, "after": {"top10": 3}, "climbed": 3, "risers": [{"label": "rain"}]},
+               "searchScore": {"before": 20.5, "after": 31.0, "change": 10.5},
                "traffic": {"before": {"downloadsPerDay": 20.0}, "after": {"downloadsPerDay": 33.0}}, "ratings": {}})
     }
 
@@ -176,6 +178,7 @@ mod tests {
         let newest = shape(view.clone(), None, None);
         assert!(newest["events"][0]["overall"]["ranks"]["risers"].is_array());
         assert_eq!(newest["events"][0]["markets"][0]["top10"], json!([1, 3]));
+        assert_eq!(newest["events"][0]["markets"][0]["searchScore"], json!([20.5, 31.0]));
         assert!(newest["events"][0]["markets"][0].get("ranks").is_none());
         assert_eq!(newest["events"][1]["fields"], 2);
         assert!(newest["events"][1].get("markets").is_none());

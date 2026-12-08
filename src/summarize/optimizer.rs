@@ -2,7 +2,9 @@
 //! unless `full`, phrase / candidate lists are capped. The measured phrases
 //! (estimates, rank, chance) are listed once at the top (`phrases`, best worth
 //! to the app first); each option lists only the phrases it covers, with its
-//! raw and winnable (`expectedReach`) reach.
+//! raw and winnable (`expectedReach`) reach. Listing text checks (`checks`:
+//! field, level error / warning / suggestion, kind, message) ride along with
+//! the listing they judge.
 
 use serde_json::{json, Value};
 
@@ -15,6 +17,18 @@ const MAX_PHRASES: usize = 40;
 /// Covered phrases listed per option (by worth to the app).
 const MAX_COVERED: usize = 20;
 const MAX_CANDIDATES: usize = 5;
+
+/// Listing text checks, compact (empty lists are left out by the callers).
+fn checks(c: &Value) -> Value {
+    json!(arr(c).iter().map(|x| pick(x, &[("field", "field"), ("level", "level"), ("kind", "kind"), ("message", "message")])).collect::<Vec<_>>())
+}
+
+/// Sets `key` to the compact checks when there are any.
+fn with_checks(out: &mut Value, key: &str, c: &Value) {
+    if !arr(c).is_empty() {
+        out[key] = checks(c);
+    }
+}
 
 fn listing(l: &Value, full: bool) -> Value {
     let mut o = pick(
@@ -39,7 +53,7 @@ fn listing(l: &Value, full: bool) -> Value {
 }
 
 /// `number`: the option's 1-based position, as the app and the verdict number it.
-fn option(o: &Value, number: usize, full: bool) -> Value {
+fn option(o: &Value, number: usize, full: bool, text_checks: &Value) -> Value {
     let mut out = pick(
         o,
         &[
@@ -52,6 +66,9 @@ fn option(o: &Value, number: usize, full: bool) -> Value {
     );
     out["number"] = json!(number);
     out["listing"] = listing(&o["listing"], full);
+    if let Some(id) = o["id"].as_str() {
+        with_checks(&mut out, "checks", &text_checks["options"][id]);
+    }
     for k in ["reach", "difficulty", "reachDelta", "difficultyDelta"] {
         out[k] = round1(&o[k]);
     }
@@ -114,7 +131,7 @@ fn current_reach(options: &[Value]) -> Value {
     out
 }
 
-fn locale_draft(d: &Value, full: bool) -> Value {
+fn locale_draft(d: &Value, full: bool, text_checks: &Value) -> Value {
     let mut out = pick(
         d,
         &[
@@ -126,6 +143,9 @@ fn locale_draft(d: &Value, full: bool) -> Value {
         ],
     );
     out["listing"] = listing(&d["listing"], full);
+    if let Some(l) = d["locale"].as_str() {
+        with_checks(&mut out, "checks", &text_checks["locales"][l]);
+    }
     out["candidates"] = json!(arr(&d["candidates"])
         .iter()
         .map(|c| json!({
@@ -176,6 +196,9 @@ pub fn optimizer(s: &Value, full: bool, locale: Option<&str>) -> Value {
         out["renames"] = s["renames"].clone();
     }
     out["current"] = listing(&s["current"], full);
+    let text_checks = &s["textChecks"];
+    with_checks(&mut out, "currentChecks", &text_checks["current"]);
+    with_checks(&mut out, "copyChecks", &text_checks["copy"]);
     let options = arr(&s["options"]);
     if !options.is_empty() {
         out["currentReach"] = current_reach(options);
@@ -189,7 +212,7 @@ pub fn optimizer(s: &Value, full: bool, locale: Option<&str>) -> Value {
     out["options"] = json!(options
         .iter()
         .enumerate()
-        .map(|(i, o)| option(o, i + 1, full))
+        .map(|(i, o)| option(o, i + 1, full, text_checks))
         .collect::<Vec<_>>());
     out["locales"] = json!(arr(&s["locales"])
         .iter()
@@ -202,7 +225,7 @@ pub fn optimizer(s: &Value, full: bool, locale: Option<&str>) -> Value {
                     ("stale", "stale")
                 ]
             ),
-            _ => locale_draft(d, full),
+            _ => locale_draft(d, full, text_checks),
         })
         .collect::<Vec<_>>());
     if !full {
@@ -228,6 +251,22 @@ mod tests {
         assert!(short["locales"][1].get("listing").is_none());
         let full = optimizer(&s, true, None);
         assert_eq!(full["current"]["description"].as_str().unwrap().len(), 1000);
+    }
+
+    #[test]
+    fn listing_checks_ride_with_the_listing_they_judge() {
+        let check = |field: &str, level: &str| json!({"field": field, "level": level, "kind": "repeated_word", "words": ["sleep"], "count": null, "other": "title", "message": "m"});
+        let s = json!({"projectId":"1","store":"apple","step":"options","current":{"locale":"en-US"},
+            "options":[{"id":"o1","label":"A","listing":{"locale":"en-US"},"phrases":[]},{"id":"o2","label":"B","listing":{"locale":"en-US"},"phrases":[]}],
+            "locales":[{"locale":"de-DE","market":"de","status":"ready","listing":{"locale":"de-DE"},"candidates":[]}],
+            "textChecks":{"current":[check("subtitle","warning")],"options":{"o1":[check("keywords","error")],"o2":[]},
+                "locales":{"de-DE":[check("title","suggestion")]},"copy":[]}});
+        let out = optimizer(&s, false, None);
+        assert_eq!(out["currentChecks"], json!([{"field":"subtitle","level":"warning","kind":"repeated_word","message":"m"}]));
+        assert_eq!(out["options"][0]["checks"][0]["level"], "error");
+        assert!(out["options"][1].get("checks").is_none(), "no empty lists");
+        assert_eq!(out["locales"][0]["checks"][0]["field"], "title");
+        assert!(out.get("copyChecks").is_none());
     }
 
     fn phrase(name: &str, volume: u8, chance: u8, covered: &str) -> Value {

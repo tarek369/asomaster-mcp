@@ -51,6 +51,7 @@ fn settings_schema() -> Value {
                     ("threshold", s::integer("Minimum rank move to alert on.", 1, 200)),
                     ("osNotifications", s::boolean("Show OS notifications.")),
                     ("onlyTop", s::integer("Only alert within the top N.", 1, 200)),
+                    ("confirmDrops", s::boolean("Confirm drops before alerting: a drop alerts only once the next check confirms it (start → end of the drop); rises stay immediate.")),
                 ],
                 &["enabled", "threshold", "osNotifications", "onlyTop"],
             )),
