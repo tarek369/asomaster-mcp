@@ -14,6 +14,7 @@ pop = REAL popularity 0-100 from a connected provider or import (absent when non
 opp = 0-100 opportunity (demand x ease x rank headroom). verdict = ASOMaster's call for the cell/row. \
 brandSearch = the phrase is another app's name (its leader dwarfs the rest and is named after it): mostly navigational, people want that app; estDiffWithoutLeader = difficulty of the next 10 results. \
 listingCover (own apps) = where the listing covers the phrase; words_split = App Store, all its words are in the name/subtitle/keyword field but not as the exact phrase in the name or subtitle. \
+monetized = share 0-100 (position-weighted) of the top 10 apps for the phrase that charge money (paid download or in-app purchases), level low/some/high (the keyword detail adds the counts charging / notCharging / known and of = results looked at, at most 10; of - known are unknown); unknown apps are left out and it is absent under 6 known; adsOnly/free only where the store reports ads (Google Play). It is a share of apps that charge, NOT revenue or earnings, and never feeds opp or verdict. \
 volatility (keyword detail) = 0-100 churn of the top 10 between checks over 14 days (null under 3 checks); from 50 the results move a lot and drop alerts need twice the usual move.";
 
 #[derive(Debug, Clone)]
@@ -91,6 +92,10 @@ fn cell(c: &Value, label: &str) -> Value {
     }
     if let Some(cover) = c["listingCover"].as_str() {
         o["listingCover"] = json!(cover);
+    }
+    // Board cells: share and level only (counts in the keyword detail).
+    if c["monetization"].is_object() {
+        o["monetized"] = pick(&c["monetization"], &[("share", "share"), ("level", "level")]);
     }
     if c["checked"] == json!(false) {
         o["checked"] = json!(false);
@@ -292,6 +297,26 @@ fn estimate_origin(t: &Value) -> Value {
     }
 }
 
+/// How a ranking app asks for money, only as far as the store says:
+/// `charges` = paid / in_app_purchases / no (absent = not known) and `ads`
+/// where reported (Google Play).
+fn charges(app: &Value, o: &mut Value) {
+    let paid = app["price"]["micros"].as_u64().map(|m| m > 0);
+    let iap = app["offersIap"].as_bool();
+    let charges = match (paid, iap) {
+        (Some(true), _) => Some("paid"),
+        (_, Some(true)) => Some("in_app_purchases"),
+        (Some(false), Some(false)) => Some("no"),
+        _ => None,
+    };
+    if let Some(c) = charges {
+        o["charges"] = json!(c);
+    }
+    if let Some(ads) = app["containsAds"].as_bool() {
+        o["ads"] = json!(ads);
+    }
+}
+
 /// Term detail: current cell, rank / estimate history and the top results.
 pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
     let label = t["label"].as_str().unwrap_or_default();
@@ -329,6 +354,7 @@ pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
             }
             o["position"] = r["position"].clone();
             o["relevance"] = r["relevance"].clone();
+            charges(&r["app"], &mut o);
             if r["isMine"] == json!(true) {
                 o["isMine"] = json!(true);
             }
@@ -342,6 +368,22 @@ pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
             o
         })
         .collect();
+    let mut now = cell(&t["cell"], label);
+    if t["cell"]["monetization"].is_object() {
+        now["monetized"] = pick(
+            &t["cell"]["monetization"],
+            &[
+                ("share", "share"),
+                ("level", "level"),
+                ("charging", "charging"),
+                ("notCharging", "notCharging"),
+                ("adsOnly", "adsOnly"),
+                ("free", "free"),
+                ("known", "known"),
+                ("considered", "of"),
+            ],
+        );
+    }
     json!({
         "projectId": t["projectId"],
         "keywordId": t["keywordId"],
@@ -350,7 +392,7 @@ pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
         "checkedAt": t["checkedAt"],
         "search": t["search"],
         "estimateOrigin": estimate_origin(t),
-        "now": cell(&t["cell"], label),
+        "now": now,
         "volatility": t["volatility"],
         "historyTotal": history.len(),
         "history": hist,
@@ -457,6 +499,37 @@ mod tests {
         let mut with_numbers = t.clone();
         with_numbers["cell"]["estimate"] = json!({"volume": 30, "difficulty": null});
         assert_eq!(term(&with_numbers, 30, 10)["estimateOrigin"], "not recorded");
+    }
+
+    #[test]
+    fn monetization_passes_through_with_its_not_revenue_note() {
+        let t = json!({
+            "projectId": "1", "keywordId": "k1", "label": "habit tracker",
+            "market": {"country": "us"},
+            "cell": {"phrase": "habit tracker", "history": [], "estimate": {}, "checked": true,
+                "monetization": {"share": 81, "level": "high", "charging": 6, "notCharging": 2,
+                    "adsOnly": null, "free": null, "known": 8, "considered": 10}},
+            "top": [
+                {"position": 1, "relevance": 100, "app": {"id": "a", "name": "A", "price": {"micros": 0, "currency": null}, "offersIap": true, "containsAds": null}},
+                {"position": 2, "relevance": 100, "app": {"id": "b", "name": "B", "price": {"micros": 9990000, "currency": "USD"}, "offersIap": null}},
+                {"position": 3, "relevance": 100, "app": {"id": "c", "name": "C", "price": {"micros": 0}, "offersIap": false, "containsAds": true}},
+                {"position": 4, "relevance": 100, "app": {"id": "d", "name": "D", "price": {"micros": 0}, "offersIap": null}}
+            ],
+        });
+        let out = term(&t, 30, 10);
+        assert_eq!(
+            out["now"]["monetized"],
+            json!({"share": 81, "level": "high", "charging": 6, "notCharging": 2, "known": 8, "of": 10})
+        );
+        assert_eq!(cell(&t["cell"], "habit tracker")["monetized"], json!({"share": 81, "level": "high"}), "board cells stay small");
+        assert!(out["legend"].as_str().unwrap_or_default().contains("NOT revenue"));
+        let charges: Vec<Value> = arr(&out["topApps"]).iter().map(|a| a["charges"].clone()).collect();
+        assert_eq!(charges, vec![json!("in_app_purchases"), json!("paid"), json!("no"), Value::Null]);
+        assert_eq!(out["topApps"][2]["ads"], true);
+        assert!(out["topApps"][0].get("ads").is_none(), "unknown ads stay out");
+        let mut none = t.clone();
+        none["cell"]["monetization"] = Value::Null;
+        assert!(term(&none, 30, 10)["now"].get("monetized").is_none());
     }
 
     #[test]
