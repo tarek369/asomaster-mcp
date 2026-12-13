@@ -20,6 +20,7 @@ mod projects;
 mod read;
 mod reviews;
 mod screenshots;
+mod sales;
 mod search_terms;
 pub mod schema;
 mod system;
@@ -171,6 +172,7 @@ impl Registry {
             overview::tools(),
             next_actions::tools(),
             search_terms::tools(),
+            sales::tools(),
             apple_ads::tools(),
             audit::tools(),
             projects::tools(),
@@ -272,6 +274,9 @@ async fn run_custom(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, 
         return r;
     }
     if let Some(r) = search_terms::run(bridge, name, args).await {
+        return r;
+    }
+    if let Some(r) = sales::run(bridge, name, args).await {
         return r;
     }
     if let Some(r) = apple_ads::run(bridge, name, args).await {

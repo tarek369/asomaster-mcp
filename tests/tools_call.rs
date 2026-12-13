@@ -949,6 +949,22 @@ async fn get_search_terms_reads_the_cached_report_for_one_market() {
 }
 
 #[tokio::test]
+async fn get_sales_passes_only_the_given_filters() {
+    let app = FakeApp::start(|m, p| match m {
+        "get_sales" => Reply::Ok(json!({"state": "ready", "projectId": p["projectId"], "query": p["query"]})),
+        _ => default_reply(m, p),
+    })
+    .await;
+    let (is_error, payload) =
+        call_tool(&app.server(), "get_sales", json!({"projectId": "4", "days": 90, "currency": "EUR"})).await;
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["query"], json!({"days": 90, "currency": "EUR"}));
+    let (is_error, _) = call_tool(&app.server(), "get_sales", json!({"projectId": "4", "days": 400})).await;
+    assert!(is_error, "days are 1 to 365");
+    assert!(app.actions().is_empty(), "read-only");
+}
+
+#[tokio::test]
 async fn add_keywords_can_track_a_phrase_in_one_market() {
     let app = FakeApp::start(default_reply).await;
     let (is_error, payload) = call_tool(
