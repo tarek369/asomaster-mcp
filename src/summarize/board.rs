@@ -2,6 +2,7 @@
 
 use serde_json::{json, Map, Value};
 
+use super::keyword_marks::{add_marks, app_tags, MARKS_LEGEND};
 use super::{app, arr, pick, project, prune, round1, truncate};
 
 /// Markets shown in full when the caller does not choose.
@@ -154,13 +155,15 @@ fn row(r: &Value, markets: &[String]) -> Value {
             cells.insert(m.clone(), cell(c, label));
         }
     }
-    json!({
+    let mut out = json!({
         "keywordId": r["keywordId"],
         "label": label,
         "source": r["source"],
         "summary": summary,
         "cells": cells,
-    })
+    });
+    add_marks(r, &mut out);
+    out
 }
 
 fn sort_key(r: &Value, sort: &str) -> f64 {
@@ -274,6 +277,10 @@ pub fn board(b: &Value, opts: &BoardOpts) -> Value {
     if !b["listingCoverage"].is_null() {
         out["listingCoverage"] = b["listingCoverage"].clone();
     }
+    if let Some(tags) = app_tags(b) {
+        out["appTags"] = tags;
+        out["tagsLegend"] = json!(MARKS_LEGEND);
+    }
     if !omitted.is_empty() {
         out["otherMarkets"] = json!(omitted);
         out["otherMarketsNote"] = json!("Pass markets:[...] to see these.");
@@ -384,7 +391,7 @@ pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
             ],
         );
     }
-    json!({
+    let mut out = json!({
         "projectId": t["projectId"],
         "keywordId": t["keywordId"],
         "label": label,
@@ -398,7 +405,9 @@ pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
         "history": hist,
         "topApps": top,
         "legend": BOARD_LEGEND,
-    })
+    });
+    add_marks(t, &mut out);
+    out
 }
 
 #[cfg(test)]
@@ -576,6 +585,23 @@ mod tests {
         b["listingCoverage"] = json!({"since": "x", "nowCovered": [{"keywordId": "k1", "label": "airplay empfänger", "markets": ["de"], "section": "idea"}], "noLongerCovered": []});
         let out = board(&b, &BoardOpts::default());
         assert_eq!(out["listingCoverage"]["nowCovered"][0]["label"], "airplay empfänger");
+    }
+
+    #[test]
+    fn rows_and_term_detail_carry_tags_and_bookmarks() {
+        let mut b = sample();
+        b["sections"][0]["rows"][0]["tags"] = json!([{"id": "1", "name": "brand", "color": "rose"}]);
+        b["sections"][0]["rows"][0]["bookmarked"] = json!(true);
+        b["tags"] = json!([{"id": "1", "name": "brand", "color": "rose", "keywords": 1}]);
+        let out = board(&b, &BoardOpts::default());
+        let row = &out["sections"]["listing"][0];
+        assert_eq!(row["tags"], json!(["brand"]));
+        assert_eq!(row["bookmarked"], true);
+        assert_eq!(out["appTags"], json!([{"name": "brand", "keywords": 1}]));
+        assert!(board(&sample(), &BoardOpts::default()).get("appTags").is_none());
+        let t = json!({"label": "habit", "cell": {"history": []}, "top": [], "tags": [{"name": "focus"}], "bookmarked": true});
+        let detail = term(&t, 5, 5);
+        assert_eq!((detail["tags"].clone(), detail["bookmarked"].clone()), (json!(["focus"]), json!(true)));
     }
 
     #[test]

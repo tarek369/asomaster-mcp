@@ -45,6 +45,8 @@ fn settings_schema() -> Value {
             ("aiEffort", s::enumeration(&["low", "medium", "high"], "AI reasoning effort.")),
             ("aiConcurrency", s::integer("Parallel AI requests.", 1, 16)),
             ("aiFallback", s::boolean("Fall back to another ready provider on failure.")),
+            ("aiBackupProvider", backup_provider_schema(true)),
+            ("aiBackupModel", json!({ "type": ["string", "null"], "description": "Backup AI model (null: its default). Set together with aiBackupProvider.", "maxLength": 200 })),
             ("alerts", s::object(
                 vec![
                     ("enabled", s::boolean("Rank alerts on.")),
@@ -61,6 +63,22 @@ fn settings_schema() -> Value {
         ],
         &[],
     )
+}
+
+/// The backup AI: runs a request once when the main AI reports a usage,
+/// plan, quota or rate limit. Providers billed per API key are set in the app.
+fn backup_provider_schema(nullable: bool) -> Value {
+    let mut v = s::ai_provider();
+    v["description"] = json!(
+        "Backup AI: runs a request once when the main AI hits a usage, plan, quota or rate limit (see get_ai_status). null removes it."
+    );
+    if nullable {
+        v["type"] = json!(["string", "null"]);
+        if let Some(values) = v["enum"].as_array_mut() {
+            values.push(Value::Null);
+        }
+    }
+    v
 }
 
 pub fn tools() -> Vec<Tool> {
@@ -82,11 +100,13 @@ pub fn tools() -> Vec<Tool> {
         Tool::action(
             "set_ai_provider",
             "Choose AI provider",
-            "Select the local AI provider (and optionally model) the app uses for generation. Check readiness with get_ai_status first.",
+            "Select the local AI provider (and optionally model) the app uses for generation, and optionally a backup AI that runs a request once when the main one hits a usage, plan, quota or rate limit. Check readiness with get_ai_status first. Remove the backup with update_settings {aiBackupProvider: null}.",
             s::object(
                 vec![
                     ("provider", s::ai_provider()),
                     ("model", s::text("Model id from get_ai_status (default: provider default).", 1, 200)),
+                    ("backupProvider", backup_provider_schema(false)),
+                    ("backupModel", s::text("Backup AI model id from get_ai_status (default: its default). Needs backupProvider.", 1, 200)),
                 ],
                 &["provider"],
             ),

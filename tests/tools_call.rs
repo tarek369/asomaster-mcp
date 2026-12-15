@@ -162,6 +162,10 @@ async fn tools_cover_every_agent_facing_engine_action() {
         ("save_folder", json!({"folderId":"f1","name":"Renamed"})),
         ("edit_keyword", json!({"keywordId":"k1","hidden":true})),
         (
+            "edit_keyword",
+            json!({"keywordId":"k1","addTags":["brand"],"removeTags":["old"],"bookmarked":true}),
+        ),
+        (
             "optimizer_save_option",
             json!({"projectId":"1","optionId":"o1","listing":{"locale":"en-US","title":"T"}}),
         ),
@@ -219,6 +223,8 @@ async fn tools_cover_every_agent_facing_engine_action() {
         "keyword.update",
         "keyword.hide",
         "keyword.remove",
+        "keyword.tags",
+        "keyword.bookmark",
         "keyword.localize",
         "keywords.suggest",
         "term.set",
@@ -360,6 +366,30 @@ async fn actions_pass_through_with_renames_and_lowercased_markets() {
         actions[2],
         json!({"type":"check.run","projectId":"3","force":true})
     );
+}
+
+#[tokio::test]
+async fn the_backup_ai_is_set_with_the_provider_and_cleared_through_settings() {
+    let app = FakeApp::start(default_reply).await;
+    let server = app.server();
+    let args = json!({"provider":"claude_code","backupProvider":"codex","backupModel":"gpt-5"});
+    let (e, v) = call_tool(&server, "set_ai_provider", args).await;
+    assert!(!e, "{v}");
+    let clear = json!({"settings":{"aiBackupProvider":null,"aiBackupModel":null}});
+    let (e, v) = call_tool(&server, "update_settings", clear).await;
+    assert!(!e, "{v}");
+    let (e, _) = call_tool(&server, "set_ai_provider", json!({"provider":"codex","backupProvider":"anthropic_api"})).await;
+    assert!(e, "a metered backup is not offered to agents");
+    let actions = app.actions();
+    assert_eq!(
+        actions[0],
+        json!({"type":"ai.select","provider":"claude_code","backupProvider":"codex","backupModel":"gpt-5"})
+    );
+    assert_eq!(
+        actions[1],
+        json!({"type":"settings.save","settings":{"aiBackupProvider":null,"aiBackupModel":null}})
+    );
+    assert_eq!(actions.len(), 2);
 }
 
 #[tokio::test]

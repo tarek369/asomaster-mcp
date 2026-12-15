@@ -2,6 +2,7 @@
 //! Nothing here reads secrets: inputs are view models that never carry them.
 
 mod board;
+mod keyword_marks;
 mod optimizer;
 
 pub use board::{board, term, BoardOpts};

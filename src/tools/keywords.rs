@@ -8,6 +8,8 @@ use crate::error::BridgeError;
 use crate::ipc::Bridge;
 
 const MAX_BATCH: u64 = 100;
+/// Most tag names in one edit.
+const MAX_TAGS: u64 = 20;
 
 pub fn tools() -> Vec<Tool> {
     vec![
@@ -30,17 +32,26 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "edit_keyword",
             "Edit keyword",
-            "Rename a keyword and/or hide it (hidden keywords stay tracked but leave the active board) or unhide it.",
+            "Rename a keyword and/or hide it (hidden keywords stay tracked but leave the active board) or unhide it. Also tag it (addTags / removeTags by tag name; a name the app doesn't have yet becomes a new tag of that app) and star it (bookmarked). Tags and bookmarks show in get_project_board and get_term_detail.",
             {
                 let mut o = s::object(
                     vec![
                         ("keywordId", s::keyword_id()),
                         ("label", s::text("New label.", 1, 100)),
                         ("hidden", s::boolean("true = hide, false = show again.")),
+                        ("addTags", s::array(s::text("Tag name.", 1, 40), "Tag names to put on the keyword.", 1, MAX_TAGS)),
+                        ("removeTags", s::array(s::text("Tag name.", 1, 40), "Tag names to take off the keyword.", 1, MAX_TAGS)),
+                        ("bookmarked", s::boolean("true = star the keyword, false = unstar it.")),
                     ],
                     &["keywordId"],
                 );
-                o["anyOf"] = json!([{ "required": ["label"] }, { "required": ["hidden"] }]);
+                o["anyOf"] = json!([
+                    { "required": ["label"] },
+                    { "required": ["hidden"] },
+                    { "required": ["addTags"] },
+                    { "required": ["removeTags"] },
+                    { "required": ["bookmarked"] }
+                ]);
                 o
             },
             SET,
@@ -250,6 +261,20 @@ async fn edit_keyword(bridge: &Bridge, args: &Value) -> Result<Value, BridgeErro
             .dispatch(json!({ "type": "keyword.hide", "id": id, "hidden": hidden }))
             .await?;
         done.push("keyword.hide");
+    }
+    let add = strings(args.get("addTags").unwrap_or(&Value::Null));
+    let remove = strings(args.get("removeTags").unwrap_or(&Value::Null));
+    if !add.is_empty() || !remove.is_empty() {
+        bridge
+            .dispatch(json!({ "type": "keyword.tags", "id": id, "add": add, "remove": remove }))
+            .await?;
+        done.push("keyword.tags");
+    }
+    if let Some(bookmarked) = args.get("bookmarked") {
+        bridge
+            .dispatch(json!({ "type": "keyword.bookmark", "id": id, "bookmarked": bookmarked }))
+            .await?;
+        done.push("keyword.bookmark");
     }
     Ok(json!({ "ok": true, "actions": done }))
 }

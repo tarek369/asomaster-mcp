@@ -27,7 +27,7 @@ dependencies = [
 
 [[package]]
 name = "asomaster-mcp"
-version = "0.12.1"
+version = "0.13.0"
 dependencies = [
  "bytes",
  "http",
