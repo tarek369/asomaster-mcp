@@ -16,7 +16,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "add_keywords",
             "Add keywords",
-            "Add one or more keywords (search phrases) to a project. section 'listing' = phrases the listing targets now; 'idea' = candidates to evaluate (default). localize=true asks the AI to translate each phrase into every tracked market's search language (otherwise the same phrase is used everywhere). New keywords have no ranks until run_rank_check. market (one of the project's markets) also tracks each phrase exactly as written there, e.g. a term from get_search_terms; an existing keyword then only gains that market's phrase.",
+            "Add one or more keywords (search phrases) to a project. section 'listing' = phrases the listing targets now; 'idea' = candidates to evaluate (default). localize=true asks the AI to translate each phrase into every tracked market's search language (otherwise the same phrase is used everywhere). New keywords have no ranks until run_rank_check. market (one of the project's markets) also tracks each phrase exactly as written there, e.g. a term from get_search_terms; an existing keyword then only gains that market's phrase. labelCountry (one of the project's markets): where the phrases were found, e.g. the country of get_keyword_find or popular_searches; phrases that are not English then stay in that market instead of being copied into English ones.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -24,6 +24,7 @@ pub fn tools() -> Vec<Tool> {
                     ("section", s::enumeration(&["listing", "idea"], "Board section (default idea).")),
                     ("localize", s::boolean("Translate per market with AI (default false).")),
                     ("market", s::country()),
+                    ("labelCountry", s::country()),
                 ],
                 &["projectId", "keywords"],
             ),
@@ -87,7 +88,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::action(
             "localize_keyword",
             "Localize keyword",
-            "Have the AI translate a keyword into the search language of each market (or the given markets), replacing non-overridden per-market phrases.",
+            "Have the AI translate a keyword into the search language of each market (or the given markets), replacing earlier AI phrases. Phrases the owner typed or imported stay (clear one with set_market_phrase to have it translated).",
             s::object(
                 vec![
                     ("keywordId", s::keyword_id()),
@@ -103,11 +104,11 @@ pub fn tools() -> Vec<Tool> {
         Tool::action(
             "suggest_keywords",
             "AI keyword suggestions",
-            "Ask the AI for new keyword ideas for a project based on its listing, brief and current board; they land in the 'idea' section.",
+            "Find new keywords for a project: reads what the store suggests around its keywords and the words its rivals share, lets the AI choose, searches every phrase in the main market, and adds the best to the 'idea' section. After the job, get_keyword_find says what was added and what was left out and why; add_keywords (with labelCountry = the report's country) adds one of those anyway.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
-                    ("count", s::integer("How many ideas (default chosen by the app).", 1, 100)),
+                    ("count", s::integer("How many keywords to add at most (5-40, default chosen by the app).", 1, 100)),
                     ("hint", s::text("Focus for the ideas, e.g. \"budgeting for students\".", 1, 1000)),
                 ],
                 &["projectId"],
@@ -230,11 +231,12 @@ async fn add_keywords(bridge: &Bridge, args: &Value) -> Result<Value, BridgeErro
         .get("localize")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let market = args.get("market").cloned().unwrap_or(Value::Null);
     let (added, failed) = each(bridge, strings(&args["keywords"]), |label| {
         let mut action = json!({ "type": "keyword.add", "projectId": project_id, "label": label, "localize": localize, "section": section });
-        if !market.is_null() {
-            action["market"] = market.clone();
+        for name in ["market", "labelCountry"] {
+            if let Some(country) = args.get(name).filter(|v| !v.is_null()) {
+                action[name] = country.clone();
+            }
         }
         action
     })

@@ -99,7 +99,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::action(
             "set_project_markets",
             "Set tracked markets",
-            "Replace the list of markets (countries) tracked for a project. New markets are empty until run_rank_check runs for them.",
+            "Replace the list of markets (countries) tracked for a project. New markets get local phrases and a rank check in the background (wait_for_jobs).",
             s::object(
                 vec![
                     ("projectId", s::project_id()),

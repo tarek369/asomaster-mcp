@@ -86,7 +86,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "list_rank_alerts",
             "Rank alerts",
-            "Rank-change alerts raised by checks (keyword, market, from -> to rank), newest first.",
+            "Alerts raised by checks, newest first: rank changes (alerts: keyword, market, from -> to rank) and changes of an own app's public store rating (ratingAlerts: the average fell, new 1 and 2 star ratings on Google Play, or ratings disappeared; per country, before and after).",
             s::object(
                 vec![
                     ("unreadOnly", s::boolean("Only unread alerts (default true).")),
@@ -128,7 +128,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "popular_searches",
             "Popular searches around a seed",
-            "What people search in one App Store market around a seed word, from the store's own autocomplete (suggestions are ordered by search volume): the seed, the seed plus a space and plus common next letters are asked and merged in order of first appearance (position 1 = most searched). tracked marks phrases already in the project. Google Play answers supported:false (no public source). Good for finding high-demand phrases to add with add_keywords.",
+            "What people search in one market around a seed word, from the store's own autocomplete (App Store or Google Play): the seed and the seed plus common next letters are asked and merged in order of first appearance. Position 1 = suggested first: the App Store orders suggestions by search volume, Google Play does not say how it orders. tracked marks phrases already in the project. Good for finding phrases people type, to add with add_keywords.",
             s::object(
                 vec![
                     ("store", s::store()),
@@ -143,7 +143,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "get_ratings",
             "App ratings history",
-            "The app's average rating and rating count per market over the last days (recorded after each rank check; App Store per storefront, Google Play global): latest values, ratings added over the range (newRatings), change of the average (ratingChange) and the daily points.",
+            "The app's public ratings per tracked market (each store country has its own; never add markets up), recorded after each rank check: average, count, ratings added over the range (newRatings) and in the last 7 / 30 days (new7, new30), change of the average, daily points. Google Play also: stars (ratings with 1 to 5 stars, need not add up to count), reviews (written reviews) and withoutReview. On Google Play count 0 means the store shows no public rating in that country yet, not zero stars. null = unknown.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
@@ -248,9 +248,10 @@ pub async fn run(bridge: &Bridge, name: &str, args: &Value) -> Option<Result<Val
             .call("popularity_status", json!({}))
             .await
             .map(|v| json!({ "sources": summarize::prune(v) })),
-        "list_rank_alerts" => bridge.call("list_alerts", json!({})).await.map(|v| {
+        "list_rank_alerts" => rank_and_rating_alerts(bridge).await.map(|(ranks, ratings)| {
             summarize::alerts(
-                &v,
+                &ranks,
+                &ratings,
                 args.get("unreadOnly")
                     .and_then(Value::as_bool)
                     .unwrap_or(true),
@@ -316,11 +317,27 @@ pub async fn run(bridge: &Bridge, name: &str, args: &Value) -> Option<Result<Val
     Some(r)
 }
 
+/// Rank alerts, and rating alerts where the app has them (older ones do not).
+async fn rank_and_rating_alerts(bridge: &Bridge) -> Result<(Value, Value), BridgeError> {
+    let (ranks, ratings) = tokio::join!(
+        bridge.call("list_alerts", json!({})),
+        bridge.call("list_rating_alerts", json!({})),
+    );
+    let ratings = match ratings {
+        Err(BridgeError::Rpc { code: crate::server::METHOD_NOT_FOUND, .. }) => json!([]),
+        // How the app answers a command it does not know; this one has no ids to miss.
+        Err(BridgeError::Api(e)) if e.code == "not_found" => json!([]),
+        other => other?,
+    };
+    Ok((ranks?, ratings))
+}
+
 async fn overview(bridge: &Bridge, args: &Value) -> Result<Value, BridgeError> {
-    let (snap, license, alerts) = tokio::join!(
+    let (snap, license, alerts, ratings) = tokio::join!(
         bridge.call("get_snapshot", json!({})),
         bridge.call("license_status", json!({})),
         bridge.call("list_alerts", json!({})),
+        bridge.call("list_rating_alerts", json!({})),
     );
     let snap = snap?;
     let f = OverviewFilter {
@@ -332,6 +349,7 @@ async fn overview(bridge: &Bridge, args: &Value) -> Result<Value, BridgeError> {
         &snap,
         license.ok().as_ref(),
         alerts.ok().as_ref(),
+        ratings.ok().as_ref(),
         &f,
     ))
 }

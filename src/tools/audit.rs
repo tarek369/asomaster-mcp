@@ -13,7 +13,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "get_audit",
             "App audit",
-            "Where the app stands per tracked country and overall, 0-100 (countries weighted by market potential): rankings (visibility of each checked phrase's rank, weighted by demand), listing (how well the country's own listing holds the searched words; localized says whether it is in the country's language), competition (how beatable the apps ranked above are), a verdict (pivot = change keywords, localize = the listing shown is in another language and misses the searches, align = fine-tune, fine), deterministic issues with the step that fixes each (action: keywords, names, names_localize, copy, copy_localize, screens, screens_localize, store), the top-10 and gap phrases, main competitors, and the AI conclusions (headline, reason, takeaways) of the last run_audit plus a cross-country summary. One country is returned in full (country, default the main one); the others as one line each. Demand is real popularity when connected (demandSource), else estimated volume.",
+            "Where the app stands per tracked country and overall, 0-100 (countries weighted by market potential): rankings (visibility of each checked phrase's rank, weighted by demand), listing (how well the country's own listing holds the searched words; localized says whether it is in the country's language), competition (how beatable the apps ranked above are), a verdict (pivot = change keywords, localize = the listing shown is in another language and misses the searches, align = fine-tune, fine), deterministic issues with the step that fixes each (action: keywords, names, names_localize, copy, copy_localize, screens, screens_localize, store), the top-10 and gap phrases, main competitors, and the AI conclusions (headline, reason, takeaways) of the last run_audit plus a cross-country summary. Each takeaway is one edit about one phrase or field: text, countries (summary only), example (ready text: field null = phrases to check), key (what it is about, the same in every audit) and id. steps = advice the conclusion does not cover yet and for fields it does not change (all of it without AI), worded by rule, same shape; both together are at most five, what the owner restored or what came back first. When the owner turns one down, call set_action_status with its id, projectId and dismissed: later audits leave it out however it would be worded. back says why dismissed advice shows again (it now costs searches, demand or the chance rose by 20 points or more in that country, or a repeated word is there much more often); adviceDismissed lists what is dismissed (open restores it). Do not suggest dismissed advice again. changes (when baseline is ready) compares the live audit with the last audit from before today (since): scores before / after (null when the scoring or demand source changed: don't compare them), phrases that entered, moved up or down, or left the checked results, phrases the listing now covers or lost, rating, rivals (apps new in a top 10 above this one; they may have ranked lower before), and earlier next steps solved or stillOpen (as last worked out: list_actions or run_audit brings solved steps up to date, so call list_actions first). Ranks and rivals are compared only on the rechecked phrases (of compared, those checked again since; added / removed: phrases in one audit only); rechecked 0 = the ranks were not measured again, so say that and never that nothing changed. ranksFrom / ranksTo = when the earlier ranks were really checked. Lists show 10 at most, totals has the full counts. baseline: unchecked = no phrase checked in that country, missing = no audit saved yet, today = the first one is from today, so changes start tomorrow; other countries carry baseline, scoresComparable, compared, rechecked and totalBefore (equal totals with rechecked 0 are not \"no change\"). One country is returned in full (country, default the main one); the others as one line each. Demand is real popularity when connected (demandSource), else estimated volume.",
             s::object(vec![("projectId", s::project_id()), ("country", s::country())], &["projectId"]),
             READ,
         ),
@@ -85,6 +85,10 @@ pub fn tools() -> Vec<Tool> {
     ]
 }
 
+/// Rows per list of `changes` (the counts are always whole).
+const CHANGES_SHOWN: usize = 10;
+const CHANGE_LISTS: [&str; 9] = ["entered", "up", "down", "left", "covered", "uncovered", "rivals", "solved", "stillOpen"];
+
 /// One line per country that is not shown in full.
 fn compact(c: &Value) -> Value {
     let mut out = Map::new();
@@ -95,16 +99,42 @@ fn compact(c: &Value) -> Value {
         out.insert(part.into(), c[part]["score"].clone());
     }
     out.insert("issues".into(), json!(c["issues"].as_array().map_or(0, Vec::len)));
+    let changes = &c["changes"];
+    out.insert("baseline".into(), c["baseline"].clone());
+    // null: nothing to compare with; false: an earlier audit whose scores can't be compared.
+    out.insert("scoresComparable".into(), if changes.is_null() { Value::Null } else { json!(!changes["scores"].is_null()) });
+    for k in ["compared", "rechecked"] {
+        out.insert(k.into(), changes[k].clone());
+    }
+    out.insert("totalBefore".into(), changes["scores"]["total"]["before"].clone());
     out.insert("headline".into(), c["conclusion"]["headline"].clone());
     Value::Object(out)
+}
+
+/// `changes` with each list cut to [`CHANGES_SHOWN`] and `totals` with the full counts.
+fn capped(changes: &Value) -> Value {
+    let Value::Object(all) = changes else { return changes.clone() };
+    let lists = || CHANGE_LISTS.iter().filter_map(|k| all.get(*k).and_then(Value::as_array).map(|l| (*k, l)));
+    let totals: Map<String, Value> = lists().map(|(k, l)| (k.to_string(), json!(l.len()))).collect();
+    let cut = lists().map(|(k, l)| (k.to_string(), json!(l.iter().take(CHANGES_SHOWN).collect::<Vec<_>>())));
+    let mut out: Map<String, Value> = all.clone().into_iter().chain(cut).collect();
+    out.insert("totals".into(), Value::Object(totals));
+    Value::Object(out)
+}
+
+/// The country in full, its change lists capped.
+fn full(c: &Value) -> Value {
+    let Value::Object(all) = c else { return c.clone() };
+    let changes = all.get("changes").map(|v| ("changes".to_string(), capped(v)));
+    Value::Object(all.clone().into_iter().chain(changes).collect())
 }
 
 /// The view with one country in full and the rest compact.
 pub fn shape(mut view: Value, country: Option<&str>) -> Value {
     let wanted = country.map(str::to_lowercase).or_else(|| view["mainCountry"].as_str().map(str::to_string));
     if let Some(list) = view.get_mut("countries").and_then(Value::as_array_mut) {
-        let full = list.iter().position(|c| c["country"].as_str() == wanted.as_deref()).unwrap_or(0);
-        let shaped: Vec<Value> = list.iter().enumerate().map(|(i, c)| if i == full { c.clone() } else { compact(c) }).collect();
+        let chosen = list.iter().position(|c| c["country"].as_str() == wanted.as_deref()).unwrap_or(0);
+        let shaped: Vec<Value> = list.iter().enumerate().map(|(i, c)| if i == chosen { full(c) } else { compact(c) }).collect();
         *list = shaped;
     }
     view
@@ -153,8 +183,33 @@ mod tests {
     use super::*;
 
     #[test]
+    fn long_change_lists_are_cut_and_counted() {
+        let up: Vec<u32> = (0..14).collect();
+        let c = json!({"country": "us", "baseline": "ready", "changes": {"since": "2026-12-01", "up": up, "down": [1], "scores": null}});
+        let out = shape(json!({"mainCountry": "us", "countries": [c]}), None);
+        let changes = &out["countries"][0]["changes"];
+        assert_eq!(changes["up"].as_array().map(Vec::len), Some(CHANGES_SHOWN));
+        assert_eq!((&changes["totals"]["up"], &changes["totals"]["down"]), (&json!(14), &json!(1)));
+        assert_eq!(changes["since"], "2026-12-01");
+    }
+
+    #[test]
+    fn a_compact_country_says_why_there_is_no_earlier_score() {
+        let c = |cc: &str, baseline: &str, changes: Value| json!({"country": cc, "baseline": baseline, "changes": changes});
+        let view = json!({"mainCountry": "us", "countries": [
+            c("us", "missing", Value::Null), c("de", "missing", Value::Null), c("fr", "today", Value::Null), c("it", "ready", json!({"scores": null}))
+        ]});
+        let out = shape(view, None);
+        let told = |i: usize| (out["countries"][i]["baseline"].clone(), out["countries"][i]["scoresComparable"].clone());
+        let checked = json!({"country": "de", "changes": {"compared": 9, "rechecked": 0, "scores": null}});
+        assert_eq!((&compact(&checked)["compared"], &compact(&checked)["rechecked"]), (&json!(9), &json!(0)));
+        assert_eq!([told(1), told(2), told(3)], [(json!("missing"), Value::Null), (json!("today"), Value::Null), (json!("ready"), json!(false))]);
+        assert_eq!(out["countries"][0]["changes"], Value::Null);
+    }
+
+    #[test]
     fn one_country_full_the_rest_compact() {
-        let c = |cc: &str| json!({"country": cc, "name": cc, "total": 50, "winnableStatus": "none_winnable", "rankings": {"score": 40}, "issues": [{}, {}], "top10": [1], "conclusion": {"headline": "h"}});
+        let c = |cc: &str| json!({"country": cc, "name": cc, "total": 50, "winnableStatus": "none_winnable", "rankings": {"score": 40}, "issues": [{}, {}], "top10": [1], "conclusion": {"headline": "h"}, "baseline": "ready", "changes": {"scores": {"total": {"before": 44, "after": 50}}}});
         let view = json!({"mainCountry": "us", "countries": [c("us"), c("de")]});
         let main = shape(view.clone(), None);
         assert!(main["countries"][0]["top10"].is_array());
@@ -162,6 +217,10 @@ mod tests {
         assert_eq!(main["countries"][1]["issues"], 2);
         assert_eq!(main["countries"][1]["winnableStatus"], "none_winnable");
         assert!(main["countries"][1].get("top10").is_none());
+        assert_eq!(main["countries"][0]["changes"]["scores"]["total"]["after"], 50);
+        assert_eq!(main["countries"][1]["totalBefore"], 44);
+        assert!(main["countries"][1].get("changes").is_none());
+        assert_eq!(main["countries"][1]["scoresComparable"], true);
         let de = shape(view, Some("DE"));
         assert!(de["countries"][1]["top10"].is_array() && de["countries"][0].get("top10").is_none());
     }

@@ -406,6 +406,10 @@ pub fn term(t: &Value, history_points: usize, top_n: usize) -> Value {
         "topApps": top,
         "legend": BOARD_LEGEND,
     });
+    // Why the AI phrase for this market was chosen (absent for other phrases).
+    if !t["phraseChoice"].is_null() {
+        out["phraseChoice"] = t["phraseChoice"].clone();
+    }
     add_marks(t, &mut out);
     out
 }

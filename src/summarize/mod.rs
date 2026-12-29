@@ -160,6 +160,7 @@ pub fn overview(
     snapshot: &Value,
     license: Option<&Value>,
     alerts: Option<&Value>,
+    rating_alerts: Option<&Value>,
     f: &OverviewFilter,
 ) -> Value {
     let projects: Vec<Value> = arr(&snapshot["projects"])
@@ -211,6 +212,10 @@ pub fn overview(
     if let Some(a) = alerts {
         let unread = arr(a).iter().filter(|x| x["read"] == json!(false)).count();
         out["unreadRankAlerts"] = json!(unread);
+    }
+    if let Some(a) = rating_alerts {
+        let unread = arr(a).iter().filter(|x| x["read"] == json!(false)).count();
+        out["unreadRatingAlerts"] = json!(unread);
     }
     out
 }
@@ -327,18 +332,22 @@ pub fn ai_status(list: &Value) -> Value {
     json!({ "providers": rows })
 }
 
-pub fn alerts(list: &Value, unread_only: bool, project_id: Option<&str>, limit: usize) -> Value {
-    let all: Vec<&Value> = arr(list)
-        .iter()
-        .filter(|a| !unread_only || a["read"] == json!(false))
-        .filter(|a| project_id.is_none_or(|p| a["projectId"].as_str() == Some(p)))
-        .collect();
-    let rows: Vec<Value> = all
-        .iter()
-        .take(limit)
-        .map(|a| prune((*a).clone()))
-        .collect();
-    json!({ "total": all.len(), "alerts": rows, "note": "from/to are store ranks (null = not ranked)." })
+pub fn alerts(ranks: &Value, ratings: &Value, unread_only: bool, project_id: Option<&str>, limit: usize) -> Value {
+    let pick = |list: &Value| -> (usize, Vec<Value>) {
+        let all: Vec<&Value> = arr(list)
+            .iter()
+            .filter(|a| !unread_only || a["read"] == json!(false))
+            .filter(|a| project_id.is_none_or(|p| a["projectId"].as_str() == Some(p)))
+            .collect();
+        (all.len(), all.iter().take(limit).map(|a| prune((*a).clone())).collect())
+    };
+    let (total, rows) = pick(ranks);
+    let (rating_total, rating_rows) = pick(ratings);
+    json!({
+        "total": total, "alerts": rows,
+        "ratingTotal": rating_total, "ratingAlerts": rating_rows,
+        "note": "alerts: from/to are store ranks (null = not ranked). ratingAlerts: fromRating/toRating are the store's average, fromCount/toCount its number of ratings, on the days since and day; countries have separate ratings, never add them up."
+    })
 }
 
 pub fn assistant(thread: &Value, last: usize) -> Value {
@@ -409,7 +418,7 @@ mod tests {
             {"id":"1","kind":"mine","store":"apple","checkedPhrases":10,"uncheckedPhrases":2,"auditStep":"options"},
             {"id":"2","kind":"competitor","store":"apple"}],"folders":[],"jobs":[],"settings":{}});
         let f = OverviewFilter { store: None, folder_id: None, kind: Some("mine") };
-        let out = overview(&snap, None, None, &f);
+        let out = overview(&snap, None, None, None, &f);
         let ps = out["projects"].as_array().unwrap();
         assert_eq!(ps.len(), 1);
         assert_eq!(ps[0]["neverChecked"], 2);

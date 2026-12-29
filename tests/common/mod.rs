@@ -173,6 +173,7 @@ pub fn default_reply(method: &str, _params: &Value) -> Reply {
         "license_status" => {
             json!({"state":"active","plan":"pro","features":["mcp"],"devices":[],"maxDevices":2})
         }
+        "list_rating_alerts" => json!([{"id":"rating-1","projectId":"p1","appName":"Habit Tracker","kind":"drop","countries":[{"country":"us","name":"United States","since":"2026-12-07","day":"2026-12-20","fromRating":4.8,"toRating":4.6,"fromCount":60,"toCount":64,"newLow":null,"newAll":null}],"title":"Habit Tracker: rating fell","body":"United States: 4.8 to 4.6 stars since Dec 7 (64 ratings).","at":"2026-12-20T10:00:00Z","read":false}]),
         "list_alerts" => {
             json!([{"id":"a1","projectId":"1","keyword":"habit","market":"us","from":12,"to":4,"at":"2026-10-01T00:00:00Z","read":false}])
         }

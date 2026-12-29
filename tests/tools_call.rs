@@ -283,6 +283,7 @@ async fn tools_cover_every_agent_facing_engine_action() {
         "popularity_status",
         "next_version",
         "list_alerts",
+        "list_rating_alerts",
         "get_assistant",
         "export_data",
         "get_reviews",
@@ -304,6 +305,32 @@ async fn overview_is_compact_and_includes_license_and_alerts() {
     );
     assert_eq!(v["license"]["state"], "active");
     assert_eq!(v["unreadRankAlerts"], 1);
+    assert_eq!(v["unreadRatingAlerts"], 1);
+}
+
+#[tokio::test]
+async fn an_older_app_without_rating_alerts_still_lists_rank_alerts() {
+    let app = FakeApp::start(|method, params| match method {
+        "list_rating_alerts" => api_error("not_found", "unknown method \"list_rating_alerts\"", None),
+        _ => default_reply(method, params),
+    })
+    .await;
+    let (is_error, v) = call_tool(&app.server(), "list_rank_alerts", json!({"unreadOnly":false})).await;
+    assert!(!is_error, "{v}");
+    assert!(v["total"].as_u64() > Some(0));
+    assert_eq!(v["ratingTotal"], 0);
+}
+
+#[tokio::test]
+async fn alerts_list_ranks_and_ratings_apart() {
+    let app = FakeApp::start(default_reply).await;
+    let (is_error, v) = call_tool(&app.server(), "list_rank_alerts", json!({"unreadOnly":true})).await;
+    assert!(!is_error, "{v}");
+    assert_eq!((v["ratingTotal"].as_u64(), v["ratingAlerts"][0]["id"].as_str()), (Some(1), Some("rating-1")));
+    assert_eq!(v["ratingAlerts"][0]["countries"][0]["toCount"], 64);
+    assert!(v["alerts"].as_array().is_some_and(|a| a.iter().all(|x| x["kind"].is_null() || x["kind"] != "drop")));
+    let (_, v) = call_tool(&app.server(), "list_rank_alerts", json!({"projectId":"nope"})).await;
+    assert_eq!(v["ratingTotal"], 0);
 }
 
 #[tokio::test]
@@ -459,13 +486,15 @@ async fn batch_keyword_add_reports_partial_failures() {
     let (is_error, v) = call_tool(
         &app.server(),
         "add_keywords",
-        json!({"projectId":"1","keywords":["habit","dup","streak"],"section":"listing"}),
+        json!({"projectId":"1","keywords":["habit","dup","streak"],"section":"listing","labelCountry":"de"}),
     )
     .await;
     assert!(!is_error);
     assert_eq!(v["added"], json!(["habit", "streak"]));
     assert_eq!(v["failed"][0]["item"], "dup");
     assert_eq!(app.actions()[0]["section"], "listing");
+    assert_eq!(app.actions()[0]["labelCountry"], "de");
+    assert!(app.actions()[0].get("market").is_none());
 }
 
 #[tokio::test]
@@ -908,11 +937,14 @@ async fn actions_list_compactly_and_take_the_owners_choice() {
     let (is_error, v) = call_tool(&server, "set_action_status", json!({"id": "a1", "status": "snoozed", "snoozeDays": 30})).await;
     assert!(!is_error, "{v}");
     assert_eq!(app.actions()[0], json!({"type": "actions.setStatus", "id": "a1", "status": "snoozed", "snoozeDays": 30}));
+    let (is_error, _) = call_tool(&server, "set_action_status", json!({"id": "b2", "status": "dismissed", "projectId": "4"})).await;
+    assert!(!is_error, "advice from get_audit");
+    assert_eq!(app.actions()[1], json!({"type": "actions.setStatus", "id": "b2", "status": "dismissed", "projectId": "4"}));
     let (is_error, _) = call_tool(&server, "set_action_status", json!({"id": "a1", "status": "resolved"})).await;
     assert!(is_error, "resolved is the app's to set");
     let (is_error, _) = call_tool(&server, "set_action_status", json!({"id": "a1", "status": "snoozed", "snoozeDays": 400})).await;
     assert!(is_error, "snooze 1 to 365 days");
-    assert_eq!(app.actions().len(), 1);
+    assert_eq!(app.actions().len(), 2);
 }
 
 #[tokio::test]
@@ -975,6 +1007,46 @@ async fn get_search_terms_reads_the_cached_report_for_one_market() {
     assert_eq!(markets[0]["terms"].as_array().unwrap().len(), 1, "don't-target terms left out");
     assert_eq!(markets[0]["avoidedCount"], 1);
     assert_eq!(markets[0]["lowVolume"]["impressions"], 40);
+    assert!(app.actions().is_empty(), "read-only");
+}
+
+#[tokio::test]
+async fn get_keyword_find_returns_the_last_report_or_null() {
+    let app = FakeApp::start(|m, p| match m {
+        "get_keyword_find" if p["projectId"] == "4" => Reply::Ok(json!({"country": "us", "requested": 10, "fitChecked": true, "phrases": [
+            {"phrase": "rain sounds", "source": "store", "leftOut": null, "tracked": true},
+            {"phrase": "spotify", "source": "ai", "leftOut": "brand", "detail": "Spotify", "tracked": false}
+        ]})),
+        "get_keyword_find" => Reply::Ok(Value::Null),
+        _ => default_reply(m, p),
+    })
+    .await;
+    let (is_error, payload) = call_tool(&app.server(), "get_keyword_find", json!({"projectId": "4"})).await;
+    assert!(!is_error, "{payload}");
+    assert_eq!(payload["country"], "us");
+    assert_eq!(payload["phrases"].as_array().unwrap().len(), 2);
+    assert_eq!(payload["phrases"][1]["leftOut"], "brand");
+    assert_eq!(payload["phrases"][1]["detail"], "Spotify");
+    let (is_error, payload) = call_tool(&app.server(), "get_keyword_find", json!({"projectId": "5"})).await;
+    assert!(!is_error, "{payload}");
+    assert!(payload.is_null(), "never run: {payload}");
+    assert!(app.actions().is_empty(), "read-only");
+}
+
+#[tokio::test]
+async fn get_missing_markets_is_read_only_and_keeps_the_two_counts_apart() {
+    let app = FakeApp::start(|m, p| match m {
+        "get_missing_markets" => Reply::Ok(json!({"projectId": p["projectId"], "state": "ready", "markets": [
+            {"country": "eg", "basis": "downloads", "downloads": 71, "purchases": 0}
+        ]})),
+        _ => default_reply(m, p),
+    })
+    .await;
+    let (is_error, payload) = call_tool(&app.server(), "get_missing_markets", json!({"projectId": "4"})).await;
+    assert!(!is_error, "{payload}");
+    assert_eq!((&payload["projectId"], &payload["markets"][0]["downloads"]), (&json!("4"), &json!(71)));
+    let (is_error, _) = call_tool(&app.server(), "get_missing_markets", json!({})).await;
+    assert!(is_error, "projectId is required");
     assert!(app.actions().is_empty(), "read-only");
 }
 
@@ -1162,4 +1234,14 @@ async fn pricing_tools_convert_prices_and_publish_only_with_approval() {
         app.actions()[1],
         json!({"type": "pricing.publish", "projectId": "1", "approval": "Owner: publish the new prices"})
     );
+}
+
+/// Some clients cut long instructions, so the advice must come early.
+#[test]
+fn growth_advice_is_near_the_top_of_the_instructions() {
+    let text = include_str!("../src/instructions.rs");
+    let at = |needle: &str| text.find(needle).unwrap_or_else(|| panic!("{needle} missing"));
+    for needle in ["/markets", "/gaps", "list_actions", "Never publish"] {
+        assert!(at(needle) < 3_500, "{needle} at {}", at(needle));
+    }
 }

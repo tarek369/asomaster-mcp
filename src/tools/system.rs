@@ -54,6 +54,9 @@ fn settings_schema() -> Value {
                     ("osNotifications", s::boolean("Show OS notifications.")),
                     ("onlyTop", s::integer("Only alert within the top N.", 1, 200)),
                     ("confirmDrops", s::boolean("Confirm drops before alerting: a drop alerts only once the next check confirms it (start → end of the drop); rises stay immediate.")),
+                    ("ratingDrop", s::boolean("Alert when an own app's average rating falls (on by default; the rating alerts do not depend on enabled).")),
+                    ("ratingLow", s::boolean("Alert on several new 1 and 2 star ratings within a week (Google Play).")),
+                    ("ratingLost", s::boolean("Alert when a fifth or more of an app's ratings disappear.")),
                 ],
                 &["enabled", "threshold", "osNotifications", "onlyTop"],
             )),
@@ -128,7 +131,7 @@ pub fn tools() -> Vec<Tool> {
         Tool::custom(
             "acknowledge_alerts",
             "Mark alerts read / clear",
-            "Mark rank alerts as read (given ids, or all when ids is omitted). With clear:true, delete all alerts instead.",
+            "Mark rank and rating alerts as read (given ids of either kind, or all when ids is omitted). With clear:true, delete all alerts instead.",
             s::object(
                 vec![
                     ("ids", s::array(s::id("Alert id."), "Alerts to mark read (default: all).", 1, 1000)),
@@ -174,11 +177,11 @@ pub fn tools() -> Vec<Tool> {
         Tool::action(
             "ask_assistant",
             "Ask the ASO assistant",
-            "Send a message to the in-app ASO assistant for a project (keywords or optimizer scope). It PROPOSES keyword / listing changes (status proposed) but applies nothing by itself; review them with the owner, then call apply_assistant_changes or dismiss_assistant_changes. Background job; read the reply with get_assistant_thread after wait_for_jobs.",
+            "Send a message to the in-app ASO assistant for a project (keywords or optimizer scope). It PROPOSES keyword / listing changes (status proposed) but applies nothing by itself; review them with the owner, then call apply_assistant_changes or dismiss_assistant_changes. Background job; read the reply with get_assistant_thread after wait_for_jobs. The text can be a question or one of the app's commands. Keywords scope: /expand [theme], /prune, /gaps, /markets, /variants <phrase>. Optimizer scope: /angles, /tighten. Both: /why <phrase>, /focus, /recheck. Use /markets and /gaps when the owner asks how to grow.",
             s::object(
                 vec![
                     ("projectId", s::project_id()),
-                    ("text", s::text("Message.", 1, 8000)),
+                    ("text", s::text("Message, or a command such as \"/gaps\" or \"/why habit tracker\".", 1, 8000)),
                     ("scope", s::enumeration(&["keywords", "optimizer"], "Conversation scope.")),
                     ("ai", s::ai_provider()),
                 ],

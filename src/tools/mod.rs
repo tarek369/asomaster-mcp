@@ -21,6 +21,8 @@ mod read;
 mod reviews;
 mod screenshots;
 mod sales;
+mod keyword_find;
+mod missing_markets;
 mod search_terms;
 pub mod schema;
 mod system;
@@ -171,6 +173,8 @@ impl Registry {
             impact::tools(),
             overview::tools(),
             next_actions::tools(),
+            keyword_find::tools(),
+            missing_markets::tools(),
             search_terms::tools(),
             sales::tools(),
             apple_ads::tools(),
@@ -271,6 +275,12 @@ async fn run_custom(bridge: &Bridge, name: &str, args: &Value) -> Result<Value, 
         return r;
     }
     if let Some(r) = next_actions::run(bridge, name, args).await {
+        return r;
+    }
+    if let Some(r) = missing_markets::run(bridge, name, args).await {
+        return r;
+    }
+    if let Some(r) = keyword_find::run(bridge, name, args).await {
         return r;
     }
     if let Some(r) = search_terms::run(bridge, name, args).await {
